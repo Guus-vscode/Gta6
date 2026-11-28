@@ -239,9 +239,9 @@ static void vehicle_defs_init() {
     p.sph[5] = V4(3.0f, 0.6f, -0.6f, 0.35f);
     p.sph[6] = V4(-5.2f, 0.6f, -0.6f, 0.3f);
     p.sph[7] = V4(5.2f, 0.6f, -0.6f, 0.3f);
-    p.wingArea = 16.0f;
-    p.thrust = 5200.0f;
-    p.cl0 = 0.3f;
+    p.wingArea = 18.0f;
+    p.thrust = 6200.0f;
+    p.cl0 = 0.4f;
     p.cla = 5.0f;
     p.cd0 = 0.05f;
     p.stallAoA = 0.27f;
@@ -391,7 +391,7 @@ static void build_vehicle_meshes() {
     cs = {4.7f, 1.85f, 0.38f, 0.92f, 1.45f, 1.25f, 0.95f, 0.12f, 0.06f, 0.55f, 0.4f};
     build_car_body(&b, cs, VT_SEDAN);
     g_mesh[MESH_VEH0 + VT_SEDAN] = mb_build(&b); mb_reset(&b);
-    cs = {4.5f, 1.95f, 0.34f, 0.78f, 1.18f, 1.6f, 0.95f, 0.14f, 0.15f, 0.75f, 0.55f};
+    cs = {4.5f, 1.95f, 0.32f, 0.74f, 1.12f, 1.75f, 1.05f, 0.16f, 0.2f, 0.85f, 0.6f};
     build_car_body(&b, cs, VT_SPORTS);
     g_mesh[MESH_VEH0 + VT_SPORTS] = mb_build(&b); mb_reset(&b);
     cs = {4.8f, 1.85f, 0.38f, 0.92f, 1.48f, 1.25f, 0.98f, 0.12f, 0.06f, 0.55f, 0.4f};
@@ -781,7 +781,7 @@ static void car_forces(Vehicle& v, float dt) {
             mu *= 0.55f;
         }
         // rolling resistance
-        Fx += -vf * (plane ? 25.0f : 40.0f);
+        Fx += -vf * (plane ? 4.0f : 40.0f);
         float maxF = load * mu;
         float Fl = sqrtf(Fx * Fx + Fy * Fy);
         float slip = 0;
@@ -986,10 +986,10 @@ static void plane_forces(Vehicle& v, float dt) {
         // sideslip force (fuselage + fin)
         b.force += -right * (vs * q * 0.06f * d.wingArea / 16.0f) * 2.0f;
         // controls: authority scales with dynamic pressure
-        float auth = clampf(q / 2500.0f, 0.0f, 1.6f);
+        float auth = clampf(q / 1300.0f, 0.0f, 1.6f);
         v3 lw = rb_dir_to_local(&b, b.angVel);
         v3 I = V3(1.0f / b.invInertiaLocal.x, 1.0f / b.invInertiaLocal.y, 1.0f / b.invInertiaLocal.z);
-        float pitchRate = v.inPitch * 1.3f;
+        float pitchRate = v.inPitch * 1.1f;
         float rollRate = v.inRoll * 2.4f;
         float yawRate = v.inYaw * 0.5f;
         v3 tq;

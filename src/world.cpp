@@ -225,9 +225,9 @@ static float land_sdf_raw(float x, float z) {
 
 static float natural_height(float x, float z, float d) {
     float h;
-    bool eastBeach = x > 1150 && z > -900 && z < 1150;
+    float eastMask = smoothstepf(950.0f, 1250.0f, x) * smoothstepf(-1050.0f, -800.0f, z) * (1.0f - smoothstepf(1000.0f, 1250.0f, z));
     if (d > 0) {
-        float slope = eastBeach ? 0.018f : 0.055f;
+        float slope = lerpf(0.055f, 0.018f, eastMask);
         h = -(0.35f + d * slope);
         h -= smoothstepf(0, 400, d) * 6.0f;
         h = maxf(h, -38.0f);

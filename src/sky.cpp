@@ -11,7 +11,7 @@
 #define ATM_HM 1200.0f
 #define ATM_G 0.76f
 static const v3 ATM_BETA_R = {5.8e-6f, 13.5e-6f, 33.1e-6f};
-static const float ATM_BETA_M = 21e-6f;
+static const float ATM_BETA_M = 12e-6f;
 
 #define TR_NH 32
 #define TR_NMU 128
@@ -192,6 +192,10 @@ static void sky_update(float hours, float camAlt, float overcast, int rows, floa
     float I1 = g_sky.sunIntensity;
     float I2 = g_sky.sunIntensity * 0.0035f;
     float h0 = clampf(camAlt, 0, 3000) + 20.0f;
+    // approximate multiple scattering with a soft bluish lift from last frame's ambient
+    v3 msLift = g_sky.skyAmbient * 0.12f;
+    msLift = V3(msLift.x * 0.75f, msLift.y * 0.9f, msLift.z * 1.15f);
+    float sunsetF = smoothstepf(0.32f, 0.02f, sd.y) * smoothstepf(-0.14f, -0.01f, sd.y);
     for (int r = 0; r < rows; r++) {
         int j = g_sky.nextRow;
         g_sky.nextRow = (g_sky.nextRow + 1) % SKY_H;
@@ -203,6 +207,14 @@ static void sky_update(float hours, float camAlt, float overcast, int rows, floa
             if (d.y < 0.0f) { below = -d.y; d.y = -d.y * 0.15f; d = norm(d); }
             v3 c;
             sky_scatter(d, h0, sd, I1, md, I2, &c);
+            c += msLift * (0.6f + 0.4f * (1.0f - maxf(d.y, 0.0f)));
+            // "belt of Venus": pink glow above the horizon opposite the sun at dusk
+            float anti = saturate(-dot(norm(V3(d.x, 0, d.z)), norm(V3(sd.x, 0, sd.z))) * 0.5f + 0.5f);
+            float band = expf(-maxf(d.y, 0.0f) * 7.0f) * (1.0f - expf(-maxf(d.y, 0.0f) * 60.0f - 0.2f));
+            c += V3(1.0f, 0.45f, 0.62f) * (0.32f * sunsetF * anti * anti * band);
+            // tame the saturated yellow haze near the horizon
+            float lumc = c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f;
+            c = lerp(c, V3(lumc, lumc, lumc) * V3(1.0f, 0.97f, 1.05f), 0.18f * expf(-maxf(d.y, 0.0f) * 10.0f));
             // overcast: desaturate and flatten toward grey
             float lum = c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f;
             v3 grey = V3(lum, lum, lum) * 0.85f;

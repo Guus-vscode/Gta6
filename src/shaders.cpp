@@ -107,10 +107,10 @@ vec3 applyFog(vec3 col, vec3 wp) {
     float amount = 1.0 - exp(-uFogParams.x * d * avgDens);
     amount = min(amount, uFogParams.z);
     amount = max(amount, 1.0 - exp(-uFogParams.w * d));
-    vec3 fdir = normalize(vec3(dir.x, max(dir.y, 0.0) * 0.6 + 0.04, dir.z));
+    vec3 fdir = normalize(vec3(dir.x, max(dir.y, 0.0) * 0.6 + 0.09, dir.z));
     vec3 fogCol = skyRadiance(fdir);
-    float sunAmt = pow(max(dot(dir, uSunDir.xyz), 0.0), 6.0);
-    fogCol += uSunColor.rgb * sunAmt * 0.12;
+    float sunAmt = pow(max(dot(dir, uSunDir.xyz), 0.0), 8.0);
+    fogCol += uSunColor.rgb * sunAmt * 0.06;
     fogCol = mix(fogCol, vec3(dot(fogCol, vec3(0.33))) * 1.1, clamp(uFogParams.w * 40.0, 0.0, 0.8));
     return mix(col, fogCol, amount);
 }
@@ -129,7 +129,7 @@ vec3 cityLight(vec3 wp, vec3 n) {
     if (uNight < 0.01) return vec3(0.0);
     vec2 uv = (wp.xz + 2048.0) / 4096.0;
     vec3 l = texture(uLightTex, uv).rgb;
-    float ground = textureLod(uHeightTex, uv, 0.0).r;
+    float ground = textureLod(uHeightTex, (wp.xz + 2050.0) / 4100.0, 0.0).r;
     float hAbove = wp.y - ground;
     float fall = clamp(1.0 - hAbove / 9.0, 0.0, 1.0);
     float facing = 0.35 + 0.65 * clamp(n.y, 0.0, 1.0);
@@ -170,7 +170,7 @@ vec3 gerstner(vec2 xz, float t, float ampScale, out vec3 nrm) {
     return disp;
 }
 float terrainHeightAt(vec2 xz) {
-    vec2 uv = (xz + 2048.0) / 4096.0;
+    vec2 uv = (xz + 2050.0) / 4100.0;   // texel centers on heightmap vertices
     return textureLod(uHeightTex, uv, 0.0).r;
 }
 )GLSL";
@@ -424,6 +424,15 @@ vec3 reflectSky(vec3 n, vec3 V) {
     return skyRadiance(R);
 }
 
+float pulseInt(float x, float a, float b) {
+    float fl = floor(x);
+    return fl * (b - a) + clamp(x - fl, a, b) - a;
+}
+float filteredPulse(float x, float a, float b, float w) {
+    w = max(w, 1e-4);
+    return (pulseInt(x + 0.5 * w, a, b) - pulseInt(x - 0.5 * w, a, b)) / w;
+}
+
 // procedural building facade
 vec3 facade(vec3 base, vec3 n, inout float specStr, inout float refl, inout vec3 emissive) {
     int style = int(vParams.y + 0.5);
@@ -456,14 +465,10 @@ vec3 facade(vec3 base, vec3 n, inout float specStr, inout float refl, inout vec3
     bool groundFloor = yLocal < floorH;
     vec2 wmin = winMin, wmax = winMax;
     if (groundFloor && style != 4 && style != 5) { wmin = vec2(0.08, 0.05); wmax = vec2(0.92, 0.85); }
-    // anti-alias: fade the window pattern to its average when cells get tiny on screen
-    vec2 fw = fwidth(cell);
-    float aa = smoothstep(0.18, 0.5, max(fw.x, fw.y));
-    vec2 soft = max(fw * 0.7, vec2(0.002));
-    float inX = smoothstep(wmin.x - soft.x, wmin.x + soft.x, cf.x) * (1.0 - smoothstep(wmax.x - soft.x, wmax.x + soft.x, cf.x));
-    float inY = smoothstep(wmin.y - soft.y, wmin.y + soft.y, cf.y) * (1.0 - smoothstep(wmax.y - soft.y, wmax.y + soft.y, cf.y));
-    float coverage = (wmax.x - wmin.x) * (wmax.y - wmin.y);
-    float win = mix(inX * inY, coverage, aa);
+    // anti-aliased window mask: analytically box-filtered pulse trains
+    vec2 fw = fwidth(cell) * 1.25;
+    float aa = smoothstep(0.25, 0.8, max(fw.x, fw.y));
+    float win = filteredPulse(cell.x, wmin.x, wmax.x, fw.x) * filteredPulse(cell.y, wmin.y, wmax.y, fw.y);
     vec3 wall = base;
     if (style == 2) {
         float band = step(0.9, fract(yLocal / floorH));
@@ -478,11 +483,13 @@ vec3 facade(vec3 base, vec3 n, inout float specStr, inout float refl, inout vec3
     // night lights: a minority of windows, warm/cool mix
     float litProb = 0.10 + 0.16 * uNight * (0.6 + 0.4 * var);
     float lit = mix(step(h, litProb), litProb, aa);
-    if (groundFloor && style != 5) lit = mix(step(h, 0.6), 0.6, aa);
-    vec3 lampCol = mix(vec3(1.0, 0.72, 0.42), vec3(0.72, 0.82, 1.0), step(0.65, fract(h * 13.1)));
-    if (groundFloor) lampCol = mix(lampCol, vec3(1.0, 0.45, 0.8), step(0.85, fract(h * 7.7)));
-    float interior = 0.55 + 0.45 * hash12(ci * 1.37 + 3.1);
-    emissive += lampCol * lit * interior * uNight * 1.15 * win;
+    if (groundFloor && style != 5) lit = mix(step(h, 0.5), 0.5, aa);
+    vec3 lampCol = mix(vec3(1.0, 0.68, 0.38), vec3(0.7, 0.8, 1.0), step(0.65, fract(h * 13.1)));
+    if (groundFloor) lampCol = mix(vec3(1.0, 0.62, 0.32), vec3(1.0, 0.4, 0.75), step(0.7, fract(h * 7.7))) * 0.6;
+    float interior = 0.45 + 0.55 * hash12(ci * 1.37 + 3.1);
+    // interior gradient: brighter near the top of the window
+    interior *= mix(0.7, 1.15, smoothstep(wmin.y, wmax.y, cf.y)) * (1.0 - aa * 0.3);
+    emissive += lampCol * lit * interior * uNight * 0.95 * win;
     specStr = mix(specStr, 1.0, win);
     refl = mix(0.0, style == 1 ? 0.55 : 0.32, win);
     return mix(wall, glass, win);
@@ -534,7 +541,7 @@ void main() {
         base = vec3(0.04); specStr = 0.1;
     } else if (mat == 12) {
         float pulse = 0.85 + 0.15 * sin(uTime * 3.0 + vParams.z * 10.0);
-        emissive += base * (0.12 + 2.9 * uNight) * pulse;
+        emissive += base * (0.12 + 1.9 * uNight) * pulse;
     } else if (mat == 15) {
         emissive += base * uNight * 3.0;
     } else if (mat == 19) {
@@ -602,12 +609,12 @@ void main() {
     vec3 dir = normalize(wp.xyz / wp.w - uCamPos.xyz);
     vec3 col = skyRadiance(dir);
     if (dir.y < 0.0) {
-        // far ocean beyond the water mesh
+        // far ocean beyond the water mesh: shade like water and fog it the same way
         vec3 refl = skyRadiance(vec3(dir.x, -dir.y, dir.z));
         float F = 0.02 + 0.98 * pow(1.0 - min(-dir.y, 1.0), 5.0);
-        vec3 ocean = mix(vec3(0.004, 0.03, 0.055) * (uSkyAmbient.rgb * 0.9 + uSunColor.rgb * 0.1), refl, F);
-        vec3 haze = skyRadiance(normalize(vec3(dir.x, 0.04, dir.z)));
-        col = mix(ocean, haze, exp(dir.y * 18.0) * 0.9);
+        vec3 ocean = mix(vec3(0.004, 0.035, 0.065) * (uSkyAmbient.rgb * 0.9 + uSunColor.rgb * 0.1), refl, min(F, 0.9));
+        float t = min(max(uCamPos.y, 1.0) / max(-dir.y, 1e-4), 200000.0);
+        col = applyFog(ocean, uCamPos.xyz + dir * t);
     }
     // sun disk
     float cs = dot(dir, uSunDir.xyz);

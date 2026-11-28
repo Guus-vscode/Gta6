@@ -268,8 +268,8 @@ static void fill_frame_uniforms(const RenderParams& rp) {
     g_frame.moonColor = V4(g_sky.moonColor, 0);
     g_frame.skyAmbient = V4(g_sky.skyAmbient, g_sky.night);
     g_frame.groundAmbient = V4(g_sky.groundAmbient, 0);
-    float baseFog = 0.00022f + rp.rain * 0.0009f + rp.cloudDark * 0.0002f;
-    g_frame.fogParams = V4(baseFog, 0.0011f, 0.97f, rp.fogExtra);
+    float baseFog = 0.00013f + rp.rain * 0.0009f + rp.cloudDark * 0.00018f;
+    g_frame.fogParams = V4(baseFog, 0.0015f, 0.97f, rp.fogExtra);
     g_frame.wind = V4(0.8f, 0.6f, rp.wind, rp.wetness);
     g_frame.screen = V4((float)R.w, (float)R.h, 1.0f / R.w, 1.0f / R.h);
     g_frame.clouds = V4(rp.cloudCover, rp.cloudDark, rp.cloudOffset.x, rp.cloudOffset.y);
@@ -414,7 +414,7 @@ static void render_scene(const RenderParams& rp) {
     tex_bind(0, R.hdr.color);
     tex_bind(1, R.bloom[0].color);
     set_v4(R.composite, "uPost", V4(R.exposure, 0.065f, 1.12f, 0.55f));
-    set_v4(R.composite, "uPost2", V4(rp.underwater, rp.damageFlash, rp.speedFx, 0.012f));
+    set_v4(R.composite, "uPost2", V4(rp.underwater, rp.damageFlash, rp.speedFx, 0.006f));
     set_v4(R.composite, "uTint", V4(0, 0, 0, 0));
     draw_fullscreen();
 

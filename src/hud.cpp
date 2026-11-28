@@ -68,6 +68,10 @@ static void minimap_draw() {
         toScreen(G.waypoint, &bx, &by);
         draw_blip(bx, by, 7 * s, C(255, 80, 200), 2);
     }
+    if (g_taxi.active) {
+        toScreen(g_taxi.stage == 0 ? g_taxi.pickup : g_taxi.dest, &bx, &by);
+        draw_blip(bx, by, 7 * s, C(255, 210, 40), g_taxi.stage == 0 ? 0 : 1);
+    }
     // north marker
     {
         v3 n = pp + V3(0, 0, -range * 2);
@@ -188,6 +192,16 @@ static void hud_draw() {
             snprintf(buf, sizeof(buf), "Best %d:%05.2f   Gold %d:%02d", (int)(b / 60), fmodf(b, 60.0f), (int)(r.gold / 60), (int)fmodf(r.gold, 60.0f));
         } else snprintf(buf, sizeof(buf), "Gold %d:%02d", (int)(r.gold / 60), (int)fmodf(r.gold, 60.0f));
         ui_text_shadow(40 * s, 170 * s, 20 * s, buf, C(255, 255, 255, 190));
+    }
+    // taxi HUD
+    if (g_taxi.active) {
+        ui_text_shadow(40 * s, 60 * s, 30 * s, "TAXI", C(255, 210, 40));
+        snprintf(buf, sizeof(buf), "Fares %d   Earned $%d", g_taxi.fares, g_taxi.earned);
+        ui_text_shadow(40 * s, 95 * s, 22 * s, buf, C(255, 255, 255));
+        if (g_taxi.stage == 1) {
+            snprintf(buf, sizeof(buf), "Meter %d s   %.0f m", (int)maxf(g_taxi.timer, 0.0f), dist_xz(p.vehicle >= 0 ? g_veh[p.vehicle].rb.pos : p.ch.pos, g_taxi.dest));
+            ui_text_shadow(40 * s, 135 * s, 34 * s, buf, g_taxi.timer < 10 ? C(255, 90, 90) : C(255, 230, 120));
+        }
     }
     // district name
     if (G.districtTimer > 0) {

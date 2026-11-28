@@ -747,7 +747,7 @@ static void audio_callback(float* out, int frames) {
 // ---------------------------------------------------------------------
 //  Game-side API
 // ---------------------------------------------------------------------
-static v3 g_listenerPos, g_listenerRight, g_listenerVel;
+static v3 g_listenerPos, g_listenerRight;
 static bool g_audioOk;
 
 static void audio_init() {

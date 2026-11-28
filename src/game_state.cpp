@@ -155,7 +155,7 @@ static void game_load() {
     settings_default(&G.save.settings);
     G.save.money = 500;
     for (int i = 0; i < NUM_RACES; i++) G.save.bestTimes[i] = 0;
-    G.save.hours = 16.0f;
+    G.save.hours = 15.5f;
     char p[1100];
     save_path(p, sizeof(p));
     FILE* f = fopen(p, "rb");
@@ -263,7 +263,7 @@ static void props_update_and_render(float dt, v3 cam) {
     }
 }
 
-static int g_lastCrashVehicle = -1;
+
 static void vehicle_explode(Vehicle& v) {
     v.wrecked = true;
     v.burnTime = 0.01f;

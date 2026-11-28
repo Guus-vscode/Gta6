@@ -377,7 +377,7 @@ static void races_update(float dt, v3 pp) {
         int a = (int)ceilf(before), b = (int)ceilf(g_rs.countdown);
         if (a != b) {
             if (b > 0) {
-                char buf[8];
+                char buf[16];
                 snprintf(buf, sizeof(buf), "%d", b);
                 msg_big(buf, 0.9f, rgba8(255, 255, 255, 255));
                 audio_play_2d(SND_BLIP, 0.8f);
@@ -536,5 +536,132 @@ static void phone_action(int item) {
         case 11: p.ch.health = 100; if (p.vehicle >= 0) { g_veh[p.vehicle].health = 1000; g_veh[p.vehicle].burnTime = 0; } msg_sub("Patched up!", 2.0f); break;
         case 12: G.station = (G.station + 1) % 4; G.stationTimer = 3.0f; break;
         default: break;
+    }
+}
+
+// ---------------------------------------------------------------------
+//  Taxi job: get in any taxi, pick up waving passengers, drive them
+//  to their destination before the meter runs out.
+// ---------------------------------------------------------------------
+struct TaxiJob {
+    bool active;
+    int stage;           // 0 = drive to the passenger, 1 = passenger aboard
+    int fares;
+    int earned;
+    v3 pickup, dest;
+    float timer;
+    int ped;             // waiting passenger (ped slot) or -1
+    int vehicle;
+};
+static TaxiJob g_taxi = {false, 0, 0, 0, {0, 0, 0}, {0, 0, 0}, 0, -1, -1};
+
+static v3 taxi_random_point(v3 from, float dmin, float dmax) {
+    for (int tries = 0; tries < 200; tries++) {
+        v3 p = W.pedPoints[rng_int(&g_gameRng, W.pedPoints.count)];
+        float d = dist_xz(p, from);
+        if (d >= dmin && d <= dmax && p.y > 1.0f) return p;
+    }
+    return W.pedPoints[rng_int(&g_gameRng, W.pedPoints.count)];
+}
+
+static void taxi_new_fare(v3 from) {
+    g_taxi.stage = 0;
+    g_taxi.pickup = taxi_random_point(from, 70.0f, 200.0f);
+    int slot = ped_alloc();
+    g_taxi.ped = slot;
+    if (slot >= 0) {
+        Ped& p = g_peds[slot];
+        character_init(p.ch, g_taxi.pickup, rng_range(&g_gameRng, 0, TAU), random_look(&g_pedRng));
+        p.mode = PED_IDLE;
+        p.timer = 1e9f;
+        p.ch.state = CS_DANCE;   // waving both arms
+        p.speed = 1.3f;
+        p.keep = true;
+    }
+    msg_sub("Pick up the waving passenger (yellow marker)", 3.5f);
+}
+
+static void taxi_update(float dt, v3 pp) {
+    Player& pl = G.player;
+    bool inTaxi = pl.vehicle >= 0 && g_veh[pl.vehicle].type == VT_TAXI && !g_veh[pl.vehicle].wrecked;
+    if (!g_taxi.active) {
+        if (inTaxi && g_rs.race < 0) {
+            g_taxi.active = true;
+            g_taxi.fares = 0;
+            g_taxi.earned = 0;
+            g_taxi.vehicle = pl.vehicle;
+            msg_big("TAXI SHIFT", 2.0f, rgba8(255, 210, 40, 255));
+            taxi_new_fare(pp);
+        }
+        return;
+    }
+    if (!inTaxi || pl.vehicle != g_taxi.vehicle) {
+        if (g_taxi.ped >= 0 && g_peds[g_taxi.ped].active && g_taxi.stage == 0) {
+            g_peds[g_taxi.ped].mode = PED_WANDER;
+            g_peds[g_taxi.ped].ch.state = CS_WALK;
+            g_peds[g_taxi.ped].keep = false;
+        }
+        char buf[96];
+        snprintf(buf, sizeof(buf), "Taxi shift over: %d fares, $%d", g_taxi.fares, g_taxi.earned);
+        msg_sub(buf, 3.0f);
+        g_taxi.active = false;
+        return;
+    }
+    Vehicle& v = g_veh[pl.vehicle];
+    float speed = len(v.rb.vel);
+    if (g_taxi.stage == 0) {
+        // keep the passenger alive near the player
+        if (g_taxi.ped < 0 || !g_peds[g_taxi.ped].active) { taxi_new_fare(pp); return; }
+        Ped& pd = g_peds[g_taxi.ped];
+        pd.ch.state = CS_DANCE;
+        pd.mode = PED_IDLE;
+        pd.timer = 1e9f;
+        g_taxi.pickup = pd.ch.pos;
+        float d = dist_xz(pp, pd.ch.pos);
+        for (int k = 0; k < 6; k++) sprite_add(pd.ch.pos + V3(0, 2.4f + k * 1.0f, 0), 0.9f, V4(1.0f, 0.8f, 0.1f, 0.35f), 2);
+        if (d < 9.0f && speed < 2.5f) {
+            pd.active = false;   // boards the cab
+            g_taxi.ped = -1;
+            g_taxi.stage = 1;
+            g_taxi.dest = taxi_random_point(pp, 300.0f, 950.0f);
+            g_taxi.timer = dist_xz(pp, g_taxi.dest) / 11.0f + 25.0f;
+            audio_play_at(SND_DOOR, pp, 0.8f);
+            msg_sub("Passenger on board - drive to the destination!", 3.0f);
+            G.hasWaypoint = true;
+            G.waypoint = g_taxi.dest;
+        } else if (d < 30.0f) msg_help("Stop next to the passenger");
+    } else {
+        g_taxi.timer -= dt;
+        v3 d3 = g_taxi.dest;
+        for (int k = 0; k < 10; k++) sprite_add(d3 + V3(0, 1.0f + k * 2.0f, 0), 3.0f, V4(1.0f, 0.75f, 0.1f, 0.3f), 2);
+        dyn_add(MESH_CYL, inst_make(d3 - V3(0, 0.4f, 0), qidentity(), V3(6.0f, 0.6f, 6.0f), V4(1.0f, 0.8f, 0.2f, 1), V4(MAT_NEON, 0, 0, 0)));
+        float d = dist_xz(pp, d3);
+        if (d < 12.0f && speed < 3.0f) {
+            int pay = 60 + (int)(dist_xz(g_taxi.pickup, d3) * 0.35f) + (int)(maxf(g_taxi.timer, 0.0f) * 2.0f);
+            g_taxi.fares++;
+            g_taxi.earned += pay;
+            add_money(pay);
+            char buf[64];
+            snprintf(buf, sizeof(buf), "FARE +$%d", pay);
+            msg_big(buf, 2.0f, rgba8(255, 210, 40, 255));
+            audio_play_2d(SND_PICKUP, 0.8f);
+            // drop the passenger off on the sidewalk
+            int slot = ped_alloc();
+            if (slot >= 0) {
+                v3 side = rb_local_to_world(&v.rb, V3(vdef(&v).halfExt.x + 1.0f, 0, 0));
+                side.y = world_ground(side + V3(0, 2, 0), 2.0f);
+                character_init(g_peds[slot].ch, side, 0, random_look(&g_pedRng));
+                g_peds[slot].mode = PED_WANDER;
+                g_peds[slot].speed = 1.3f;
+            }
+            G.hasWaypoint = false;
+            taxi_new_fare(pp);
+        } else if (g_taxi.timer <= 0) {
+            msg_big("TOO SLOW!", 2.0f, rgba8(255, 80, 80, 255));
+            msg_sub("The passenger jumped out without paying.", 3.0f);
+            audio_play_2d(SND_FAIL, 0.6f);
+            G.hasWaypoint = false;
+            taxi_new_fare(pp);
+        }
     }
 }

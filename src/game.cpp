@@ -92,7 +92,9 @@ static void game_update(float dtReal) {
     Player& p = G.player;
     float dt = dtReal * G.timeScale;
     G.time += dt;
-    G.hours = fmodf(G.hours + dt * G.daySpeed, 24.0f);
+    // nights pass faster so the sunny part of the day dominates
+    float nightBoost = (G.hours >= 21.0f || G.hours < 5.0f) ? 2.5f : 1.0f;
+    G.hours = fmodf(G.hours + dt * G.daySpeed * nightBoost, 24.0f);
     G.bigMsg.time += dtReal;
     G.subMsg.time += dtReal;
     G.helpMsg.time += dtReal;
@@ -114,7 +116,8 @@ static void game_update(float dtReal) {
             G.stationTimer = 3.0f;
         }
         if (padp(PAD_RIGHT) && p.vehicle >= 0) { G.station = (G.station + 1) % 4; G.stationTimer = 3.0f; }
-        if (p.vehicle >= 0 && !g_opt.test) player_vehicle_controls(dt);
+        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0;
+        if (p.vehicle >= 0 && !directTest) player_vehicle_controls(dt);
         player_weapons(dt);
     }
     // ---- fixed step physics ----
@@ -161,6 +164,7 @@ static void game_update(float dtReal) {
     particles_update(dt);
     stunts_update(dtReal);
     races_update(dt, pp);
+    taxi_update(dt, pp);
     update_district(pp, dtReal);
 
     // ---- death / arrest ----
@@ -355,11 +359,20 @@ static bool menus_input() {
         case GM_PLAY:
             if (keyp(KEY_ESCAPE) || padp(PAD_START)) { G.mode = GM_PAUSE; G.menuSel = 0; plat_capture_mouse(false); }
             else if (keyp(KEY_M) || padp(PAD_BACK)) { G.mode = GM_MAP; G.mapZoom = 1; G.mapCenter = V2(0, 0); plat_capture_mouse(false); }
-            else if (keyp(KEY_TAB) || padp(PAD_UP)) { G.mode = GM_PHONE; G.menuSel = 0; }
+            else if (keyp(KEY_TAB) || padp(PAD_UP)) { G.mode = GM_PHONE; G.menuSel = 0; plat_capture_mouse(false); }
             else if (keyp(KEY_F1)) { G.mode = GM_HELP; plat_capture_mouse(false); }
             break;
         case GM_PAUSE: {
             int n = ARRAY_COUNT(PAUSE_ITEMS);
+            {
+                float sc = g_in.height / 1080.0f;
+                int hover = (int)floorf((g_in.my - (230 * sc - 34 * sc)) / (48 * sc));
+                bool inside = fabsf(g_in.mx - g_in.width * 0.5f) < 260 * sc && hover >= 0 && hover < n;
+                static int lastMx = -1, lastMy = -1;
+                if (inside && (g_in.mx != lastMx || g_in.my != lastMy)) G.menuSel = hover;
+                lastMx = g_in.mx; lastMy = g_in.my;
+                if (inside && g_in.mpressed[0]) g_in.pressed[KEY_ENTER] = 1;
+            }
             if (menu_up()) { G.menuSel = (G.menuSel + n - 1) % n; audio_play_2d(SND_BLIP, 0.4f); }
             if (menu_down()) { G.menuSel = (G.menuSel + 1) % n; audio_play_2d(SND_BLIP, 0.4f); }
             int dir = menu_right() ? 1 : (menu_left() ? -1 : 0);
@@ -383,7 +396,7 @@ static bool menus_input() {
                 switch (G.menuSel) {
                     case 0: G.mode = GM_PLAY; plat_capture_mouse(true); break;
                     case 1: G.mode = GM_MAP; G.mapZoom = 1; G.mapCenter = V2(0, 0); break;
-                    case 2: G.mode = GM_PHONE; G.menuSel = 0; plat_capture_mouse(true); break;
+                    case 2: G.mode = GM_PHONE; G.menuSel = 0; break;
                     case 3: G.mode = GM_HELP; break;
                     case 12: game_save(); return false;
                     default: break;
@@ -396,6 +409,17 @@ static bool menus_input() {
             if (keyp(KEY_M) || menu_back()) { G.mode = GM_PLAY; plat_capture_mouse(true); }
             break;
         case GM_PHONE:
+            {
+                float sc = g_in.height / 1080.0f;
+                float pw = 520 * sc, ph = (PHONE_COUNT * 44 + 140) * sc;
+                float px = g_in.width - pw - 60 * sc, py = (g_in.height - ph) * 0.5f;
+                int hover = (int)floorf((g_in.my - (py + 110 * sc - 30 * sc)) / (44 * sc));
+                bool inside = g_in.mx > px && g_in.mx < px + pw && hover >= 0 && hover < PHONE_COUNT;
+                static int lastMx = -1, lastMy = -1;
+                if (!plat_mouse_captured() && inside && (g_in.mx != lastMx || g_in.my != lastMy)) G.menuSel = hover;
+                lastMx = g_in.mx; lastMy = g_in.my;
+                if (!plat_mouse_captured() && !inside && g_in.mpressed[0]) g_in.mpressed[0] = 0;
+            }
             if (menu_up() || keyp(KEY_UP)) G.menuSel = (G.menuSel + PHONE_COUNT - 1) % PHONE_COUNT;
             if (menu_down() || keyp(KEY_DOWN)) G.menuSel = (G.menuSel + 1) % PHONE_COUNT;
             if (g_in.wheel != 0) G.menuSel = (G.menuSel + PHONE_COUNT - (int)signf(g_in.wheel)) % PHONE_COUNT;
@@ -406,7 +430,7 @@ static bool menus_input() {
                 audio_play_2d(SND_BLIP, 0.5f);
                 if (sel != PHONE_COUNT - 1) phone_action(sel);
             }
-            if (keyp(KEY_TAB) || menu_back()) G.mode = GM_PLAY;
+            if (keyp(KEY_TAB) || menu_back()) { G.mode = GM_PLAY; plat_capture_mouse(true); }
             break;
         case GM_HELP:
             if (keyp(KEY_F1) || menu_back() || menu_ok()) { G.mode = GM_PLAY; plat_capture_mouse(true); }
@@ -422,9 +446,9 @@ static bool menus_input() {
 static void title_camera(float dt) {
     G.titleT += dt;
     float t = G.titleT * 0.04f;
-    v3 c = V3(1150 + cosf(t) * 420.0f, 70 + sinf(t * 0.7f) * 20.0f, 150 + sinf(t) * 520.0f);
+    v3 c = V3(1180 + sinf(t) * 120.0f, 55 + sinf(t * 0.7f) * 12.0f, 620 + cosf(t) * 160.0f);
     G.cam.pos = c;
-    G.cam.target = V3(700, 40, -50);
+    G.cam.target = V3(1500, 10, 120 + sinf(t * 0.5f) * 80.0f);
     G.cam.fov = 60;
 }
 
@@ -474,7 +498,72 @@ static void test_scenario(float dt) {
             v.inSteer = g_testT > 3 ? 0.4f : 0.0f;
         }
     } else if (!strcmp(t, "walk")) {
-        // handled by fake input below
+        // simulated keyboard: walk east to the sea, swim, come back, jump, sprint, enter a spawned car with F
+        static int stage = 0;
+        if (g_testT < 0.05f) { G.cam.yaw = -PI * 0.5f; stage = 0; }
+        g_in.down[KEY_W] = 0;
+        g_in.down[KEY_LSHIFT] = 0;
+        if (g_testT < 9) { g_in.down[KEY_W] = 1; g_in.down[KEY_LSHIFT] = g_testT > 2; }
+        else if (g_testT < 10) { G.cam.yaw = PI * 0.5f; }
+        else if (g_testT < 16) { g_in.down[KEY_W] = 1; if (fmodf(g_testT, 2.0f) < 0.02f) g_in.pressed[KEY_SPACE] = 1; }
+        else if (stage == 0) { int vi = spawn_in_front(VT_SEDAN, 4.0f); (void)vi; stage = 1; }
+        else if (stage == 1 && g_testT > 17) { g_in.pressed[KEY_F] = 1; stage = 2; }
+        else if (stage == 2 && g_testT > 18) { g_in.down[KEY_W] = 1; if (g_testT > 21) { g_in.pressed[KEY_F] = 1; stage = 3; } }
+    } else if (!strcmp(t, "title")) {
+        G.mode = GM_TITLE;
+    } else if (!strcmp(t, "pause")) {
+        if (g_testT < 0.05f) { G.mode = GM_PAUSE; G.menuSel = 4; }
+    } else if (!strcmp(t, "map")) {
+        if (g_testT < 0.05f) { G.mode = GM_MAP; G.mapZoom = 1; G.mapCenter = V2(0, 0); G.hasWaypoint = true; G.waypoint = V3(500, 0, 300); }
+    } else if (!strcmp(t, "phone")) {
+        if (g_testT < 0.05f) { G.mode = GM_PHONE; G.menuSel = 3; }
+    } else if (!strcmp(t, "help")) {
+        if (g_testT < 0.05f) G.mode = GM_HELP;
+    } else if (!strcmp(t, "wanted")) {
+        if (g_testT < 0.05f) { g_wanted.stars = 3; }
+        if (p.vehicle < 0) {
+            int vi = spawn_in_front(VT_SPORTS, 6.0f);
+            if (vi >= 0) player_enter_vehicle(vi);
+        } else {
+            Vehicle& v = g_veh[p.vehicle];
+            v.inThrottle = 0.6f;
+            v.inSteer = sinf(g_testT * 0.3f) * 0.3f;
+            if (g_wanted.stars < 3) g_wanted.stars = 3;
+        }
+    } else if (!strcmp(t, "taxi")) {
+        static int stage = 0;
+        if (p.vehicle < 0 && stage == 0) {
+            int vi = spawn_in_front(VT_TAXI, 6.0f);
+            if (vi >= 0) player_enter_vehicle(vi);
+            stage = 1;
+        } else if (p.vehicle >= 0) {
+            Vehicle& v = g_veh[p.vehicle];
+            v.inThrottle = 0; v.inBrake = 1;
+            // teleport next to the current target every 2 seconds
+            if (fmodf(g_testT, 2.0f) < 1.0f / 60.0f && g_taxi.active) {
+                v3 tgt = g_taxi.stage == 0 ? g_taxi.pickup : g_taxi.dest;
+                v.rb.pos = V3(tgt.x + 4, world_ground(tgt + V3(4, 5, 0), 5.0f) + 1.0f, tgt.z);
+                v.rb.vel = V3(0, 0, 0);
+                v.prevPos = v.rb.pos;
+            }
+        }
+    } else if (!strcmp(t, "view")) {
+        if (g_testT < 0.05f && g_opt.haveCam) {
+            v3 q = g_opt.camPos + V3(-sinf(g_opt.camYaw), 0, -cosf(g_opt.camYaw)) * 60.0f;
+            p.ch.pos = V3(q.x, world_ground(V3(q.x, 500, q.z), 0), q.z);
+        }
+    } else if (!strcmp(t, "takeoff")) {
+        if (p.vehicle < 0) {
+            v3 sp = V3(-1380, 5.0f, 955);
+            int vi = vehicle_spawn(VT_PLANE, sp, -PI * 0.5f);
+            if (vi >= 0) player_enter_vehicle(vi);
+            G.cam.yaw = -PI * 0.5f;
+        } else {
+            Vehicle& v = g_veh[p.vehicle];
+            v.inLift = g_testT < 4 ? 1.0f : 0.0f;
+            v.inPitch = (len(v.rb.vel) > 33.0f && g_testT < 14) ? -0.6f : 0.0f;
+            if (g_testT > 14 && g_testT < 16) v.inRoll = 0.5f; else v.inRoll = 0;
+        }
     } else if (!strcmp(t, "traffic")) {
         if (g_testT < 0.05f) { p.ch.pos = V3(530, 0, -110); p.ch.pos.y = world_ground(p.ch.pos + V3(0, 50, 0), 0); }
     }
@@ -482,6 +571,13 @@ static void test_scenario(float dt) {
 
 static void test_camera_override() {
     if (!g_opt.test) return;
+    if (!strcmp(g_opt.test, "view") && g_opt.haveCam) {
+        G.cam.pos = g_opt.camPos;
+        v3 f = V3(-sinf(g_opt.camYaw) * cosf(g_opt.camPitch), sinf(g_opt.camPitch), -cosf(g_opt.camYaw) * cosf(g_opt.camPitch));
+        G.cam.target = g_opt.camPos + f * 50.0f;
+        G.cam.fov = 65;
+        return;
+    }
     if (!strcmp(g_opt.test, "traffic")) {
         G.cam.pos = V3(512, 70, -80);
         G.cam.target = V3(512, 0, -128);
@@ -601,6 +697,12 @@ int game_main(int argc, char** argv) {
         fpsFrames++;
         if (now - fpsT > 0.5) { G.fps = (float)(fpsFrames / (now - fpsT)); fpsFrames = 0; fpsT = now; }
         if (!menus_input()) break;
+        // auto-pause when the window loses focus
+        if (!g_in.focused && !g_opt.test && !g_opt.shot) {
+            if (G.mode == GM_PLAY) { G.mode = GM_PAUSE; G.menuSel = 0; plat_capture_mouse(false); }
+            plat_sleep_ms(30);
+        }
+        if (g_opt.test && G.mode != GM_PLAY && G.mode != GM_WASTED) test_scenario(dt);
         if (G.mode == GM_TITLE) {
             title_camera(dt);
             G.time += dt;
@@ -632,6 +734,16 @@ int game_main(int argc, char** argv) {
                 g_simTime = 0;
                 g_simFrames = 0;
                 if (!strcmp(g_opt.test, "traffic")) log_traffic();
+                if (!strcmp(g_opt.test, "taxi")) log_msg("  taxi active=%d stage=%d fares=%d earned=%d money=%d timer=%.0f", g_taxi.active, g_taxi.stage, g_taxi.fares, g_taxi.earned, G.money, g_taxi.timer);
+                if (!strcmp(g_opt.test, "wanted")) {
+                    for (int i = 0; i < MAX_VEHICLES; i++) {
+                        Vehicle& v = g_veh[i];
+                        if (!v.active || (v.ai != AI_POLICE && v.ai != AI_POLICE_HELI)) continue;
+                        v3 pp = G.player.vehicle >= 0 ? g_veh[G.player.vehicle].rb.pos : G.player.ch.pos;
+                        log_msg("  cop %d %s dist=%.0f v=%.1f siren=%d edge=%d wrecked=%d", i, v.ai == AI_POLICE_HELI ? "HELI" : "car", dist(v.rb.pos, pp), len(v.rb.vel), v.siren, v.aiEdge, v.wrecked);
+                    }
+                    log_msg("  stars=%d lost=%.1f arrest=%.1f health=%.0f", g_wanted.stars, g_wanted.lostTimer, g_wanted.arrestTimer, G.player.ch.health);
+                }
             }
             static float detT = 0;
             detT += dt;

@@ -285,6 +285,7 @@ struct Ped {
     float knockCount;
     bool cop;
     float shootT;
+    bool keep;       // never despawn (mission ped)
 };
 
 #define MAX_PEDS 140

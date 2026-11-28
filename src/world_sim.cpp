@@ -232,7 +232,7 @@ static void peds_update(float dt, v3 center) {
         if (!p.active) continue;
         float d = dist_xz(p.ch.pos, center);
         bool vis = point_visible_to_camera(p.ch.pos, G.cam.pos, g_camFwdFlat);
-        if (d > 220.0f || (d > 160.0f && !vis)) { p.active = false; continue; }
+        if (!p.keep && (d > 220.0f || (d > 160.0f && !vis))) { p.active = false; continue; }
         count++;
         ped_update(p, i, dt, G.player.ch.pos);
         // react to a fast vehicle heading at them
