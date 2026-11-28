@@ -1,0 +1,42 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Zig (portable C/C++ compiler)
+        run: |
+          curl -fsSL -o zig.tar.xz https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+          tar -xf zig.tar.xz
+          echo "ZIG=$PWD/zig-x86_64-linux-0.16.0/zig" >> "$GITHUB_ENV"
+
+      - name: Build Windows + Linux binaries
+        run: tools/release.sh
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeonPalms
+          path: |
+            bin/NeonPalms.exe
+            bin/neonpalms-linux
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release
+          cp bin/NeonPalms.exe release/
+          cp bin/neonpalms-linux release/
+          gh release create "$GITHUB_REF_NAME" release/* --title "NEON PALMS $GITHUB_REF_NAME" --notes "Download NeonPalms.exe and double-click it. No installation needed."

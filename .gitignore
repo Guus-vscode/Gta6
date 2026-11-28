@@ -1,0 +1,16 @@
+# build output (prebuilt release binaries live in bin/)
+/NeonPalms.exe
+/NeonPalms.pdb
+/neonpalms
+*.o
+*.obj
+*.pdb
+*.lib
+*.ppm
+
+# downloaded portable compiler
+/tools/zig-*/
+/tools/*.zip
+/tools/*.tar.xz
+.zig-cache/
+zig-cache/
