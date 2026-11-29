@@ -130,7 +130,7 @@ static void game_update(float dtReal) {
             G.stationTimer = 3.0f;
         }
         if (padp(PAD_RIGHT) && p.vehicle >= 0) { G.station = (G.station + 1) % 4; G.stationTimer = 3.0f; }
-        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0 && strcmp(g_opt.test, "para") != 0 && strcmp(g_opt.test, "swim") != 0 && strcmp(g_opt.test, "lineup") != 0;
+        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0 && strcmp(g_opt.test, "para") != 0 && strcmp(g_opt.test, "swim") != 0 && strcmp(g_opt.test, "lineup") != 0 && strcmp(g_opt.test, "garage") != 0;
         if (p.vehicle >= 0 && !directTest) player_vehicle_controls(dt);
         player_weapons(dt);
     }
@@ -162,6 +162,13 @@ static void game_update(float dtReal) {
                 msg_help("Get out, the vehicle is on fire!  (F)");
             }
             if (v.submerged > 0.8f && vdef(&v).cls != VC_BOAT) { player_exit_vehicle(true); }
+            if (vdef(&v).bike && p.vehicle >= 0 && (v.lastImpulse * v.rb.invMass > 5.5f || qup(v.rb.rot).y < 0.5f)) {
+                v3 vel = v.rb.vel;
+                player_exit_vehicle(true);
+                character_ragdoll(p.ch, vel * 0.9f + V3(0, 3.5f, 0));
+                p.ch.health -= minf(len(vel) * 1.2f, 35.0f);
+                G.damageFlash = 0.5f;
+            }
         }
     } else {
         player_update_on_foot(dt);
@@ -176,6 +183,8 @@ static void game_update(float dtReal) {
     peds_update(dt, pp);
     cops_arrest_check(dt);
     reports_update(dt);
+    story_update(dtReal);
+    gps_update(dtReal);
     crowd_update_courts(dt);
     crowd_separation(dt);
     armed_cleanup(pp);
@@ -193,6 +202,7 @@ static void game_update(float dtReal) {
         bool dead = p.ch.health <= 0;
         bool arrested = g_wanted.arrestTimer > 3.0f;
         if (dead || arrested) {
+            story_on_player_down(arrested);
             G.mode = GM_WASTED;
             p.deathTimer = 0;
             p.deathReason = arrested ? 1 : 0;
@@ -211,6 +221,23 @@ static void game_update(float dtReal) {
     G.autosaveTimer += dtReal;
     if (G.autosaveTimer > 60.0f) { G.autosaveTimer = 0; if (G.settings.autosave) game_save(); }
     G.st->playTime += dtReal;
+    {
+        static float karmaT = 0;
+        static const char* lastTitle = 0;
+        karmaT += dtReal;
+        if (karmaT > 1.0f) {
+            karmaT = 0;
+            int ks = karma_score();
+            const char* title = karma_title(ks);
+            if (lastTitle && strcmp(lastTitle, title) != 0 && G.mode == GM_PLAY) {
+                char buf[96];
+                snprintf(buf, sizeof(buf), "Reputation: %s", title);
+                msg_big(buf, 3.0f, karma_color(ks) | 0xFF000000u);
+                audio_play_2d(SND_SWOOSH_UI, 0.5f);
+            }
+            lastTitle = title;
+        }
+    }
     {
         static const float daySpeeds[3] = {1.0f / 60.0f, 1.0f / 120.0f, 1.0f / 240.0f};
         G.daySpeed = daySpeeds[clampi(G.settings.dayLength, 0, 2)];
@@ -237,6 +264,47 @@ static void submit_world_dynamic(v3 camPos, float t) {
         vehicle_render(v, G.alpha, night || G.weather.rain > 0.5f);
     }
     Player& p = G.player;
+    // riders on motorbikes and drivers of open cars are visible
+    for (int i = 0; i < MAX_VEHICLES; i++) {
+        Vehicle& v = g_veh[i];
+        if (!v.active || v.wrecked || v.driver < 0) continue;
+        const VehicleDef& d = vdef(&v);
+        if (!d.bike && !d.open) continue;
+        if (dist2(v.rb.pos, camPos) > 180.0f * 180.0f) continue;
+        if (i == p.vehicle && G.cam.mode == 2) continue;
+        v3 vp = lerp(v.prevPos, v.rb.pos, G.alpha);
+        quat vq = qnlerp(v.prevRot, v.rb.rot, G.alpha);
+        v3 base = vp + qrot(vq, V3(0, -d.comY, 0));
+        Character rider;
+        if (i == p.vehicle) rider = p.ch;
+        else {
+            Rng r = rng_make((u64)i * 7919u + 17u);
+            character_init(rider, base, 0, random_look(&r));
+            rider.look.hat = d.bike ? HAT_HELMET : rider.look.hat;
+            rider.look.hatCol = d.bike ? 0x202020 : rider.look.hatCol;
+        }
+        rider.state = CS_IN_VEHICLE;
+        rider.weapon = WP_FIST;
+        rider.aim = 0;
+        rider.held = HELD_NONE;
+        rider.pose = POSE_NONE;
+        float yaw = yaw_of(qforward(vq));
+        if (d.bike) {
+            rider.riding = true;
+            rider.seated = false;
+            rider.bikeLean = v.lean;
+            rider.yaw = yaw;
+            rider.pos = base + qrot(vq * qaxis(V3(0, 0, 1), -v.lean), V3(0, 0.12f, 0.28f));
+            if (i == p.vehicle) rider.look.hat = rider.look.hat == HAT_NONE ? HAT_HELMET : rider.look.hat;
+        } else {
+            rider.riding = false;
+            rider.seated = true;
+            rider.seatQ = vq;
+            rider.yaw = yaw;
+            rider.pos = base + qrot(vq, V3(-0.38f, 0.42f, 0.32f));
+        }
+        character_render(rider, t);
+    }
     if (p.vehicle < 0) character_render(p.ch, t);
     else {
         // show the driver's head through the windows
@@ -304,6 +372,7 @@ static void submit_world_dynamic(v3 camPos, float t) {
     ambient_life_render(camPos, t);
     pickups_render(camPos, t);
     crowd_render(camPos, t);
+    story_render(camPos, t);
     props_update_and_render(1.0f / 60.0f, camPos);
     collectibles_update(G.player.vehicle >= 0 ? g_veh[G.player.vehicle].rb.pos : G.player.ch.pos, t);
     particles_render(camPos);
@@ -559,6 +628,61 @@ static void test_scenario(float dt) {
             }
         }
         p.ch.vel = V3(0, 0, 0);
+    } else if (!strcmp(t, "garage")) {
+        static bool made = false;
+        if (!made) {
+            made = true;
+            v3 base = ground_at(1300, 60);
+            static const int types[5] = {VT_MUSCLE, VT_CONVERT, VT_SUPER, VT_BIKE, VT_SPORTS};
+            static const u32 cols[5] = {0xD9661F, 0x8FD4F5, 0xF0B400, 0xE65AA0, 0x1E4EC8};
+            for (int i = 0; i < 5; i++) {
+                v3 pos = base + V3(0, 0, -12.0f + i * 5.0f);
+                pos.y = world_ground(pos + V3(0, 5, 0), 5.0f) + 0.1f;
+                int vi = vehicle_spawn(types[i], pos, PI * 0.5f, cols[i]);
+                if (vi >= 0) { g_veh[vi].persistent = true; g_veh[vi].ai = AI_PARKED; }
+                if (vi >= 0 && types[i] == VT_CONVERT) g_veh[vi].driver = 3;   // a seated driver
+                if (vi >= 0 && types[i] == VT_BIKE) g_veh[vi].driver = 4;      // a rider
+            }
+            p.ch.pos = base + V3(-9, 0, -2);
+        }
+    } else if (!strcmp(t, "gps")) {
+        static bool set = false;
+        if (!set) {
+            set = true;
+            p.ch.pos = ground_at(DOWNTOWN_CENTER.x + 70, DOWNTOWN_CENTER.z + 70);
+            G.hasWaypoint = true;
+            G.waypoint = V3(-700, 0, 650);
+            p.ch.health = 64;
+            p.ch.armor = 45;
+        }
+    } else if (!strcmp(t, "mission2")) {
+        // play "House Rules" as Teo: walk into the marker, skip the scene, win the fight
+        static int st = 0;
+        if (st == 0) {
+            G.save.storyStep = 1;
+            G.hero = 1;
+            p.ch.look = hero_look(1);
+            p.ch.pos = mission_start_pos(1);
+            st = 1;
+        }
+        if (st == 1 && cutscene_active() && g_testT > 1.5f) { g_in.pressed[KEY_ENTER] = 1; st = 2; }
+        g_in.mdown[0] = g_in.mdown[1] = 0;
+        float best = 1e9f;
+        v3 tgt = V3(0, 0, 0);
+        for (int i = 0; i < MAX_PEDS; i++) {
+            Ped& e = g_peds[i];
+            if (!e.active || e.dead || e.group != 1) continue;
+            float d = dist(e.ch.pos, p.ch.pos);
+            if (d < best) { best = d; tgt = e.ch.pos + V3(0, 1.2f, 0); }
+        }
+        if (best < 1e8f && !cutscene_active() && g_m.state == MS_RUN) {
+            v3 to = tgt - G.cam.pos;
+            G.cam.yaw = atan2f(-to.x, -to.z);
+            G.cam.pitch = atan2f(to.y, len_xz(to));
+            g_in.mdown[1] = 1;
+            if (fmodf(g_testT, 0.5f) < 0.03f) g_in.mpressed[0] = 1;
+            p.invuln = 1.0f;
+        }
     } else if (!strcmp(t, "lineup")) {
         // character lineup for checking the human renderer
         static int lineup[8];
@@ -702,6 +826,13 @@ static void test_camera_override() {
         G.cam.fov = 65;
         return;
     }
+    if (!strcmp(g_opt.test, "garage")) {
+        v3 c = ground_at(1300, 60);
+        G.cam.pos = c + V3(-11, 3.2f, -14);
+        G.cam.target = c + V3(0, 0.6f, -1);
+        G.cam.fov = 58;
+        return;
+    }
     if (!strcmp(g_opt.test, "beachlife")) {
         v3 c = G.player.ch.pos;
         G.cam.pos = c + V3(-25, 14, 40);
@@ -833,6 +964,7 @@ int game_main(int argc, char** argv) {
     collectibles_init();
     pickups_init();
     crowd_init();
+    story_init();
     races_init();
     if (!g_opt.noAudio) audio_init();
     G.daySpeed = 1.0f / 60.0f;   // one game hour per real minute
@@ -935,9 +1067,23 @@ int game_main(int argc, char** argv) {
                 }
             }
             test_scenario(dt);
+            if (cutscene_active()) {
+                // the player can only skip during a cutscene
+                bool skip = keyp(KEY_ENTER) || keyp(KEY_SPACE) || padp(PAD_A);
+                memset(g_in.down, 0, sizeof(g_in.down));
+                memset(g_in.pressed, 0, sizeof(g_in.pressed));
+                memset(g_in.mdown, 0, sizeof(g_in.mdown));
+                memset(g_in.mpressed, 0, sizeof(g_in.mpressed));
+                g_in.mdx = g_in.mdy = 0;
+                memset(g_in.pdown, 0, sizeof(g_in.pdown));
+                memset(g_in.ppressed, 0, sizeof(g_in.ppressed));
+                g_in.lx = g_in.ly = g_in.rx = g_in.ry = g_in.lt = g_in.rt = 0;
+                if (skip) g_in.pressed[KEY_ENTER] = 1;
+            }
             double t0 = plat_time();
             game_update(dt);
             camera_update(dt);
+            if (cutscene_active()) cutscene_camera();
             test_camera_override();
             g_simTime += plat_time() - t0;
         } else {
@@ -971,6 +1117,10 @@ int game_main(int argc, char** argv) {
                     log_msg("  crowd peds=%d wander=%d sidewalk=%d sit=%d lie=%d chat=%d swim=%d volley=%d dance=%d jog=%d work=%d waiting=%d crossing=%d",
                             n, acts[0], acts[1], acts[2], acts[3], acts[4], acts[5], acts[6], acts[7], acts[8], acts[9], waiting, crossing);
                 }
+                if (!strcmp(g_opt.test, "gps")) log_msg("  gps active=%d n=%d len=%.0f first=(%.0f %.0f) last=(%.0f %.0f)", (int)g_gps.active, g_gps.n, g_gps.length,
+                    g_gps.n ? g_gps.pts[0].x : 0.0f, g_gps.n ? g_gps.pts[0].z : 0.0f, g_gps.n ? g_gps.pts[g_gps.n - 1].x : 0.0f, g_gps.n ? g_gps.pts[g_gps.n - 1].z : 0.0f);
+                if (!strcmp(g_opt.test, "mission2"))
+                    log_msg("  mission state=%d step=%d obj='%s' alive=%d money=%d storyStep=%d line=%d cut=%d", g_m.state, g_m.step, g_m.objective, group_alive(1), G.money, G.save.storyStep, g_lineCount, (int)cutscene_active());
                 if (!strcmp(g_opt.test, "combat")) {
                     int alive = group_alive(1), buddy = -1;
                     for (int i = 0; i < MAX_PEDS; i++) if (g_peds[i].active && g_peds[i].faction == FAC_BUDDY) buddy = i;
@@ -993,6 +1143,7 @@ int game_main(int argc, char** argv) {
             detT += dt;
             if (!strcmp(g_opt.test, "traffic") && detT > 0.25f) { detT = 0; log_car_detail(0); }
         }
+        if (g_opt.test && !g_opt.shot && g_opt.frames > 0 && frame >= g_opt.frames) break;
         if (g_opt.shot && frame >= maxi(g_opt.frames, 3)) {
             glFinish();
             save_screenshot(g_opt.shot);

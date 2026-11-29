@@ -286,10 +286,10 @@ static void ui_text_shadow(float x, float y, float size, const char* s, u32 col,
 }
 
 // textured quad with circular mask (minimap)
-static void ui_map_circle(float cx, float cy, float r, v2 centerUV, float uvRadius, float rot, u32 tint) {
+static void ui_map_circle(float cx, float cy, float r, v2 centerUV, float uvRadius, float rot, u32 tint, GLuint tex = 0) {
     ui_flush();
     g_ui.circle = V4(cx, cy, r, 0);
-    ui_set_tex(WG.mapTex);
+    ui_set_tex(tex ? tex : WG.mapTex);
     v2 corners[4] = {V2(-1, -1), V2(1, -1), V2(1, 1), V2(-1, 1)};
     v2 p[4], t[4];
     float cs = cosf(rot), sn = sinf(rot);
@@ -300,12 +300,21 @@ static void ui_map_circle(float cx, float cy, float r, v2 centerUV, float uvRadi
         t[i] = V2(centerUV.x + rc.x * uvRadius, centerUV.y + rc.y * uvRadius);
     }
     ui_quad4(p[0], p[1], p[2], p[3], t[0], t[1], t[2], t[3], tint, ui_mode(3));
-    ui_flush();
 }
 
 static void ui_image(GLuint tex, float x, float y, float w, float h, v2 uv0, v2 uv1, u32 tint) {
     ui_set_tex(tex);
     ui_quad(x, y, x + w, y + h, uv0.x, uv0.y, uv1.x, uv1.y, tint, ui_mode(2));
+}
+
+// thick line clipped to the current map circle (draw right after ui_map_circle, before anything else)
+static void ui_line_masked(v2 a, v2 b, float w, u32 col) {
+    v2 d = b - a;
+    float l = len(d);
+    if (l < 0.01f) return;
+    v2 n = V2(-d.y / l, d.x / l) * (w * 0.5f);
+    ui_set_tex(g_ui.whiteTex);
+    ui_quad4(a + n, b + n, b - n, a - n, V2(0, 0), V2(0, 0), V2(0, 0), V2(0, 0), col, ui_mode(3));
 }
 
 static inline u32 rgba_hex(u32 hex, int a) {

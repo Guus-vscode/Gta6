@@ -15,90 +15,9 @@ static void draw_blip(float x, float y, float r, u32 col, int shape) {
     else if (shape == 2) ui_star(x, y, r * 1.3f, col);
 }
 
-static void minimap_draw() {
-    float s = g_ui.scale;
-    float R = 125.0f * s;
-    float cx = 40.0f * s + R, cy = g_ui.h - 40.0f * s - R;
-    Player& p = G.player;
-    v3 pp = p.vehicle >= 0 ? g_veh[p.vehicle].rb.pos : p.ch.pos;
-    float speed = p.vehicle >= 0 ? len(g_veh[p.vehicle].rb.vel) : 0;
-    bool air = p.vehicle >= 0 && (vdef(&g_veh[p.vehicle]).cls == VC_HELI || vdef(&g_veh[p.vehicle]).cls == VC_PLANE);
-    float range = 160.0f + clampf(speed * 4.0f, 0.0f, 250.0f) + (air ? 350.0f : 0.0f);  // meters from center to edge
-    float uvR = range / WORLD_SIZE;
-    float rot = G.cam.yaw;
-    // backdrop
-    ui_circle(cx, cy, R + 5 * s, C(10, 12, 20, 200), 40);
-    ui_map_circle(cx, cy, R, world_to_map_uv(pp), uvR, -rot, C(255, 255, 255, 235));
-    ui_ring(cx, cy, R, R + 4 * s, C(255, 255, 255, 120), 48);
-    auto toScreen = [&](v3 w, float* sx, float* sy) {
-        v3 d = w - pp;
-        float c = cosf(rot), sn = sinf(rot);
-        float x = d.x * c - d.z * sn, z = d.x * sn + d.z * c;
-        *sx = cx + x / range * R;
-        *sy = cy + z / range * R;
-        float dx = *sx - cx, dy = *sy - cy;
-        float l = sqrtf(dx * dx + dy * dy);
-        if (l > R - 6 * s) { *sx = cx + dx / l * (R - 6 * s); *sy = cy + dy / l * (R - 6 * s); return false; }
-        return true;
-    };
-    float bx, by;
-    // police
-    for (int i = 0; i < MAX_VEHICLES; i++) {
-        Vehicle& v = g_veh[i];
-        if (!v.active || (v.ai != AI_POLICE && v.ai != AI_POLICE_HELI) || v.wrecked) continue;
-        if (dist_xz(v.rb.pos, pp) > range * 1.4f) continue;
-        toScreen(v.rb.pos, &bx, &by);
-        bool red = fmodf(G.time * 4.0f, 1.0f) < 0.5f;
-        draw_blip(bx, by, 5 * s, g_wanted.stars > 0 ? (red ? C(255, 50, 50) : C(60, 90, 255)) : C(90, 130, 255), 0);
-    }
-    // race checkpoint / markers
-    if (g_rs.race >= 0) {
-        Race& r = g_races[g_rs.race];
-        toScreen(r.cp[g_rs.next], &bx, &by);
-        draw_blip(bx, by, 7 * s, C(255, 210, 40), 0);
-    } else {
-        for (int i = 0; i < g_nRaces; i++) {
-            v3 m = race_marker_pos(i);
-            if (dist_xz(m, pp) > range * 1.6f) continue;
-            toScreen(m, &bx, &by);
-            draw_blip(bx, by, 6 * s, C(60, 220, 255), 1);
-        }
-    }
-    if (G.hasWaypoint) {
-        toScreen(G.waypoint, &bx, &by);
-        draw_blip(bx, by, 7 * s, C(255, 80, 200), 2);
-    }
-    if (g_taxi.active) {
-        toScreen(g_taxi.stage == 0 ? g_taxi.pickup : g_taxi.dest, &bx, &by);
-        draw_blip(bx, by, 7 * s, C(255, 210, 40), g_taxi.stage == 0 ? 0 : 1);
-    }
-    // north marker
-    {
-        v3 n = pp + V3(0, 0, -range * 2);
-        toScreen(n, &bx, &by);
-        ui_circle(bx, by, 10 * s, C(20, 20, 30, 220), 16);
-        ui_text(bx, by + 7 * s, 18 * s, "N", C(255, 255, 255), ALIGN_CENTER);
-    }
-    // player arrow
-    float pyaw = p.vehicle >= 0 ? yaw_of(qforward(g_veh[p.vehicle].rb.rot)) : p.ch.yaw;
-    float a = -(pyaw - rot) - PI * 0.5f;
-    float ar = 10 * s;
-    v2 tip = V2(cx + cosf(a) * ar * 1.3f, cy + sinf(a) * ar * 1.3f);
-    v2 l = V2(cx + cosf(a + 2.4f) * ar, cy + sinf(a + 2.4f) * ar);
-    v2 r = V2(cx + cosf(a - 2.4f) * ar, cy + sinf(a - 2.4f) * ar);
-    ui_tri(tip, l, V2(cx, cy), C(255, 255, 255));
-    ui_tri(tip, V2(cx, cy), r, C(255, 255, 255));
-    // health bar under the map
-    float hw = R * 2, hy = cy + R + 12 * s;
-    float hp = clampf(p.ch.health / 100.0f, 0, 1);
-    ui_rect(cx - R, hy, hw, 9 * s, C(0, 0, 0, 160));
-    ui_rect(cx - R, hy, hw * hp, 9 * s, hp > 0.3f ? C(80, 220, 120, 230) : C(255, 60, 60, 230));
-    if (p.vehicle >= 0) {
-        float vh = clampf(g_veh[p.vehicle].health / 1000.0f, 0, 1);
-        ui_rect(cx - R, hy + 12 * s, hw, 5 * s, C(0, 0, 0, 160));
-        ui_rect(cx - R, hy + 12 * s, hw * vh, 5 * s, C(90, 160, 255, 220));
-    }
-}
+static void minimap_draw();   // radar.cpp
+
+static void story_hud_draw();
 
 // radial weapon selector (hold TAB / LB)
 static void weapon_wheel_draw() {
@@ -294,6 +213,7 @@ static void hud_draw() {
         ui_ring(cx, cy, r0, r1, C(255, 40, 40, (int)(200 * a)), 12, ang - 0.32f, ang + 0.32f);
     }
     weapon_wheel_draw();
+    story_hud_draw();
 }
 
 // ---------------------------------------------------------------------

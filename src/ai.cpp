@@ -321,8 +321,12 @@ static int traffic_vehicle_type(int district) {
     if (r < 0.50f) return VT_COMPACT;
     if (r < 0.64f) return VT_SUV;
     if (r < 0.72f) return VT_TAXI;
-    if (r < 0.81f) return VT_PICKUP;
-    if (r < 0.89f) return VT_VAN;
+    if (r < 0.80f) return VT_PICKUP;
+    if (r < 0.86f) return VT_VAN;
+    if (r < 0.90f) return VT_MUSCLE;
+    if (r < 0.94f) return VT_CONVERT;
+    if (r < 0.97f) return VT_BIKE;
+    if (r < 0.985f) return VT_SUPER;
     return VT_SPORTS;
 }
 

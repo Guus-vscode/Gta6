@@ -163,7 +163,8 @@ struct World {
     v3 radioTowerTop;
     v3 playerStart;
     float playerStartYaw;
-    u8* mapRGBA;               // minimap 1024 x 1024
+    u8* mapRGBA;               // map 1024 x 1024 (natural colors)
+    u8* radarRGBA;             // stylised radar for the HUD minimap
 };
 static World W;
 
@@ -2086,6 +2087,7 @@ static void compute_terrain_attributes() {
 static void build_minimap() {
     const int N = 1024;
     W.mapRGBA = (u8*)malloc(N * N * 4);
+    W.radarRGBA = (u8*)malloc(N * N * 4);
     for (int j = 0; j < N; j++)
         for (int i = 0; i < N; i++) {
             float x = -WORLD_HALF + (i + 0.5f) * (WORLD_SIZE / N), z = -WORLD_HALF + (j + 0.5f) * (WORLD_SIZE / N);
@@ -2109,6 +2111,21 @@ static void build_minimap() {
             p[1] = (u8)(saturate(c.y) * 255);
             p[2] = (u8)(saturate(c.z) * 255);
             p[3] = 255;
+            // radar palette: dark land, readable water / parks / sand
+            v3 rc;
+            if (h < 0.05f) rc = lerp(V3(0.20f, 0.36f, 0.50f), V3(0.11f, 0.20f, 0.32f), saturate(-h / 30.0f));
+            else {
+                int k = hm_index(clampi((int)((x + WORLD_HALF) / HM_CELL + 0.5f), 0, HM_N), clampi((int)((z + WORLD_HALF) / HM_CELL + 0.5f), 0, HM_N));
+                u8* m = &W.mat[k * 4];
+                v3 sand = V3(0.42f, 0.39f, 0.30f), grass = V3(0.19f, 0.27f, 0.20f), rock = V3(0.25f, 0.25f, 0.26f), urb = V3(0.17f, 0.18f, 0.22f);
+                rc = (sand * (float)m[0] + grass * (float)m[1] + rock * (float)m[2] + urb * (float)m[3]) * (1.0f / 255.0f);
+                rc = rc * (0.9f + clampf(h / 300.0f, 0, 1) * 0.4f);
+            }
+            u8* q = &W.radarRGBA[(j * N + i) * 4];
+            q[0] = (u8)(saturate(rc.x) * 255);
+            q[1] = (u8)(saturate(rc.y) * 255);
+            q[2] = (u8)(saturate(rc.z) * 255);
+            q[3] = 255;
         }
     // buildings
     for (int i = 0; i < W.cols.count; i++) {
@@ -2118,10 +2135,13 @@ static void build_minimap() {
         int z0 = (int)((c.bmin.z + WORLD_HALF) / 4.0f), z1 = (int)((c.bmax.z + WORLD_HALF) / 4.0f);
         float tall = saturate((c.bmax.y - c.bmin.y) / 120.0f);
         v3 bc = lerp(V3(0.62f, 0.60f, 0.58f), V3(0.85f, 0.84f, 0.82f), tall);
+        v3 rb = lerp(V3(0.27f, 0.29f, 0.35f), V3(0.36f, 0.38f, 0.45f), tall);
         for (int z = maxi(z0, 0); z <= mini(z1, N - 1); z++)
             for (int x = maxi(x0, 0); x <= mini(x1, N - 1); x++) {
                 u8* p = &W.mapRGBA[(z * N + x) * 4];
                 p[0] = (u8)(bc.x * 255); p[1] = (u8)(bc.y * 255); p[2] = (u8)(bc.z * 255);
+                u8* q = &W.radarRGBA[(z * N + x) * 4];
+                q[0] = (u8)(rb.x * 255); q[1] = (u8)(rb.y * 255); q[2] = (u8)(rb.z * 255);
             }
     }
     // roads
@@ -2143,6 +2163,9 @@ static void build_minimap() {
                         if (x < 0 || z < 0 || x >= N || z >= N) continue;
                         u8* px = &W.mapRGBA[(z * N + x) * 4];
                         px[0] = (u8)(col.x * 255); px[1] = (u8)(col.y * 255); px[2] = (u8)(col.z * 255);
+                        v3 rcol = e.type == ROAD_RUNWAY ? V3(0.45f, 0.45f, 0.5f) : (e.lanes >= 2 ? V3(0.86f, 0.80f, 0.52f) : V3(0.78f, 0.80f, 0.84f));
+                        u8* qx = &W.radarRGBA[(z * N + x) * 4];
+                        qx[0] = (u8)(rcol.x * 255); qx[1] = (u8)(rcol.y * 255); qx[2] = (u8)(rcol.z * 255);
                     }
             }
         }

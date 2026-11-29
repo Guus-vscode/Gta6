@@ -138,6 +138,7 @@ static void stunts_update(float dtReal) {
             int bonus = (int)(distance * 6 + height * 20 + g_stunt.air * 100) + flips * 500;
             bool first = !(G.save.stuntsDone & (1u << (g_stunt.ramp & 31)));
             if (first) bonus += 1000;
+            if (!(G.save.stuntsDone & (1u << (g_stunt.ramp & 31)))) G.st->stuntsDone++;
             G.save.stuntsDone |= 1u << (g_stunt.ramp & 31);
             char buf[96];
             snprintf(buf, sizeof(buf), flips > 0 ? "INSANE STUNT  x%d FLIP" : "STUNT JUMP!", flips);
@@ -336,6 +337,8 @@ static void race_end(bool finished) {
         snprintf(buf, sizeof(buf), "%s  +$%d%s", r.name, reward, record ? "  NEW RECORD!" : "");
         msg_sub(buf, 4.0f);
         add_money(reward);
+        G.st->racesWon++;
+        G.st->moneyEarned += reward;
         audio_play_2d(SND_JINGLE, 0.8f);
         game_save();
     } else {
@@ -437,7 +440,7 @@ static void races_update(float dt, v3 pp) {
 //  Phone / sandbox menu
 // ---------------------------------------------------------------------
 static const char* PHONE_ITEMS[] = {
-    "Spawn Vipera GT (sports car)", "Spawn Interceptor (police)", "Spawn Bravado (SUV)", "Spawn Hummingbird (helicopter)",
+    "Spawn Vipera GT (sports car)", "Spawn Patrol (police)", "Spawn Hypernova (supercar)", "Spawn Hummingbird (helicopter)",
     "Spawn Skylark (plane, in the air)", "Spawn Stingray (jet, in the air)", "Spawn Marlin (speedboat)",
     "Time: next part of the day", "Weather: change", "Clear wanted level", "Teleport: next landmark", "Heal + armor up",
     "Next radio station", "Close"};
@@ -459,7 +462,7 @@ static void phone_action(int item) {
     v3 base = p.vehicle >= 0 ? g_veh[p.vehicle].rb.pos : p.ch.pos;
     switch (item) {
         case 0: case 1: case 2: {
-            int t = item == 0 ? VT_SPORTS : item == 1 ? VT_POLICE : VT_SUV;
+            int t = item == 0 ? VT_SPORTS : item == 1 ? VT_POLICE : VT_SUPER;
             int vi = spawn_in_front(t, 7.0f);
             if (vi >= 0) { g_veh[vi].persistent = true; msg_sub("Vehicle delivered!", 2.0f); }
         } break;
@@ -641,6 +644,8 @@ static void taxi_update(float dt, v3 pp) {
         if (d < 12.0f && speed < 3.0f) {
             int pay = 60 + (int)(dist_xz(g_taxi.pickup, d3) * 0.35f) + (int)(maxf(g_taxi.timer, 0.0f) * 2.0f);
             g_taxi.fares++;
+            G.st->taxiFares++;
+            G.st->goodDeeds++;
             g_taxi.earned += pay;
             add_money(pay);
             char buf[64];

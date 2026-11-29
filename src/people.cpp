@@ -54,6 +54,8 @@ struct Character {
     float armor;
     bool riding;     // on a motorbike
     float bikeLean;
+    bool seated;     // in an open car (rendered sitting)
+    quat seatQ;
     // ambient life
     u8 pose;         // Pose
     u8 held;         // Held item
@@ -170,7 +172,7 @@ static void draw_weapon(const Bone& root, int w, v3 grip, v3 fwd, v3 up) {
 }
 
 static void character_render(const Character& c, float timeNow) {
-    if (c.state == CS_IN_VEHICLE && !c.riding) return;
+    if (c.state == CS_IN_VEHICLE && !c.riding && !c.seated) return;
     const Look& L = c.look;
     float s = L.height;
     bool fem = L.female != 0;
@@ -243,6 +245,12 @@ static void character_render(const Character& c, float timeNow) {
         torsoPitch = 0.45f;
         bob = -0.15f;
     }
+    if (c.seated) {
+        hipA = hipB = 1.45f; kneeA = kneeB = 1.3f;
+        armA = armB = -1.05f; elbowA = elbowB = 0.55f; armSpread = 0.12f;
+        bob = -0.45f;
+        torsoPitch = -0.08f;
+    }
     if (c.state == CS_RAGDOLL || c.state == CS_DEAD || c.state == CS_LIE) {
         // rotate the whole figure around the body center
         v3 center = c.pos + V3(0, 0.9f * s, 0);
@@ -266,6 +274,7 @@ static void character_render(const Character& c, float timeNow) {
     if (c.riding) {
         root.q = qyaw(c.yaw) * qaxis(V3(0, 0, 1), -c.bikeLean);
     }
+    if (c.seated) root.q = c.seatQ;
 
     // ---- palette ----
     u32 skin = L.skin, hairC = L.hair;
@@ -522,9 +531,8 @@ static void character_render(const Character& c, float timeNow) {
         }
     } else if (c.riding) {
         // hands on the handlebars
-        haL = V3(-0.3f, 1.02f + 0.0f, -0.48f) + V3(0, -0.02f, 0);
-        haR = V3(0.3f, 1.02f, -0.48f);
-        haL = haL + V3(0, 0, 0);
+        haL = V3(-0.3f, 0.9f, -0.72f);
+        haR = V3(0.3f, 0.9f, -0.72f);
         elL = ik_two_bone(shL, haL, upL, loL, V3(-0.8f, -0.4f, 0.3f));
         elR = ik_two_bone(shR, haR, upL, loL, V3(0.8f, -0.4f, 0.3f));
     }

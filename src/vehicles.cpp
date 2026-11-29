@@ -7,6 +7,7 @@
 
 enum VehicleType {
     VT_COMPACT, VT_SEDAN, VT_SPORTS, VT_TAXI, VT_POLICE, VT_SUV, VT_PICKUP, VT_VAN,
+    VT_MUSCLE, VT_CONVERT, VT_SUPER, VT_BIKE,
     VT_BOAT, VT_HELI, VT_PLANE, VT_JET, VT_COUNT
 };
 enum VehicleClass { VC_CAR, VC_BOAT, VC_HELI, VC_PLANE };
@@ -41,6 +42,8 @@ struct VehicleDef {
     float seatY;       // driver head height (for camera)
     float camDist, camHeight;
     int value;         // $ value
+    bool bike;         // two-wheeler (kept upright, leans visually, rider visible)
+    bool open;         // no roof: driver visible
 };
 
 static VehicleDef VDEF[VT_COUNT];
@@ -92,6 +95,8 @@ struct Vehicle {
     v3 aiGoal;
     float aiHornT;
     bool copsOut;        // police officers already got out
+    float playerHitT;    // game time when the player last damaged it
+    float lean;          // motorbike visual lean (radians, + = right)
 };
 
 #define MAX_VEHICLES 120
@@ -150,13 +155,41 @@ static void def_car(VehicleDef& d, const char* name, float mass, float L, float 
 
 static void vehicle_defs_init() {
     def_car(VDEF[VT_COMPACT], "Pico", 1050, 3.8f, 1.7f, 1.45f, 2.4f, 1.62f, 0.31f, 6800, 46, 1.15f, 0.55f);
-    def_car(VDEF[VT_SEDAN], "Cruiser", 1350, 4.7f, 1.85f, 1.45f, 2.8f, 1.78f, 0.34f, 8400, 52, 1.15f, 0.58f);
+    def_car(VDEF[VT_SEDAN], "Meridian", 1350, 4.7f, 1.85f, 1.45f, 2.8f, 1.78f, 0.34f, 8400, 52, 1.15f, 0.58f);
     def_car(VDEF[VT_SPORTS], "Vipera GT", 1250, 4.5f, 1.95f, 1.2f, 2.65f, 1.9f, 0.35f, 14500, 76, 1.3f, 0.5f);
     def_car(VDEF[VT_TAXI], "Cab", 1400, 4.8f, 1.85f, 1.5f, 2.85f, 1.78f, 0.34f, 8200, 50, 1.15f, 0.58f);
-    def_car(VDEF[VT_POLICE], "Interceptor", 1500, 4.9f, 1.9f, 1.5f, 2.9f, 1.83f, 0.35f, 12500, 66, 1.22f, 0.58f);
-    def_car(VDEF[VT_SUV], "Bravado", 2100, 4.9f, 2.0f, 1.85f, 2.95f, 1.92f, 0.42f, 11500, 50, 1.1f, 0.7f);
-    def_car(VDEF[VT_PICKUP], "Rancher", 1900, 5.2f, 2.0f, 1.8f, 3.2f, 1.92f, 0.42f, 10500, 49, 1.1f, 0.68f);
-    def_car(VDEF[VT_VAN], "Hauler", 2300, 5.2f, 2.0f, 2.2f, 3.2f, 1.9f, 0.38f, 9500, 42, 1.05f, 0.75f);
+    def_car(VDEF[VT_POLICE], "Patrol", 1500, 4.9f, 1.9f, 1.5f, 2.9f, 1.83f, 0.35f, 12500, 66, 1.22f, 0.58f);
+    def_car(VDEF[VT_SUV], "Caiman", 2100, 4.9f, 2.0f, 1.85f, 2.95f, 1.92f, 0.42f, 11500, 50, 1.1f, 0.7f);
+    def_car(VDEF[VT_PICKUP], "Terrapin", 1900, 5.2f, 2.0f, 1.8f, 3.2f, 1.92f, 0.42f, 10500, 49, 1.1f, 0.68f);
+    def_car(VDEF[VT_VAN], "Carryall", 2300, 5.2f, 2.0f, 2.2f, 3.2f, 1.9f, 0.38f, 9500, 42, 1.05f, 0.75f);
+    def_car(VDEF[VT_MUSCLE], "Rumbler", 1600, 4.9f, 1.95f, 1.3f, 2.85f, 1.86f, 0.36f, 15500, 68, 1.12f, 0.55f);
+    def_car(VDEF[VT_CONVERT], "Palmetto", 1300, 4.5f, 1.85f, 1.25f, 2.65f, 1.78f, 0.34f, 11000, 60, 1.2f, 0.52f);
+    def_car(VDEF[VT_SUPER], "Hypernova", 1350, 4.6f, 2.05f, 1.12f, 2.75f, 1.98f, 0.36f, 21000, 92, 1.38f, 0.46f);
+    VDEF[VT_SUPER].downforce = 2.4f; VDEF[VT_SUPER].value = 9000; VDEF[VT_SUPER].steerMax = 0.52f;
+    VDEF[VT_SUPER].driveWheel[0] = VDEF[VT_SUPER].driveWheel[1] = true;
+    VDEF[VT_MUSCLE].value = 2200;
+    VDEF[VT_CONVERT].value = 2600; VDEF[VT_CONVERT].open = true;
+    // motorbike: narrow car underneath, kept upright, leans for the eye
+    def_car(VDEF[VT_BIKE], "Volta", 260, 2.1f, 0.7f, 1.1f, 1.45f, 0.5f, 0.32f, 5200, 64, 1.35f, 0.5f);
+    {
+        VehicleDef& m = VDEF[VT_BIKE];
+        m.bike = true;
+        m.open = true;
+        m.steerMax = 0.62f;
+        m.springK = m.mass * 32.0f;
+        m.damperC = m.mass * 3.0f;
+        m.gripK = m.mass * 8.0f;
+        m.brakeForce = m.mass * 11.0f;
+        m.downforce = 0.2f;
+        m.nSph = 3;
+        m.sph[0] = V4(0, -0.05f, -0.75f, 0.32f);
+        m.sph[1] = V4(0, 0.05f, 0.0f, 0.36f);
+        m.sph[2] = V4(0, -0.05f, 0.75f, 0.32f);
+        m.seatY = 1.25f;
+        m.camDist = 5.2f;
+        m.camHeight = 1.9f;
+        m.value = 1800;
+    }
     for (int t = VT_SPORTS; t <= VT_POLICE; t++) VDEF[t].driveWheel[0] = VDEF[t].driveWheel[1] = (t != VT_TAXI);
     VDEF[VT_SUV].driveWheel[0] = VDEF[VT_SUV].driveWheel[1] = true;
     VDEF[VT_SPORTS].downforce = 1.6f;
@@ -317,6 +350,20 @@ static void build_car_body(MeshBuilder* b, const CarShape& s, int type) {
     // cabin
     float cz0 = nz + s.hoodLen, cz1 = tz - s.trunkLen;
     float ci = s.cabinInset;
+    if (type == VT_CONVERT) {
+        // open top: windshield, seats, dashboard, roll bar
+        u32 seat = vcol(0xE8D5B0, MAT_CLOTH), dash = vcol(0x2A2A2E, MAT_PLAIN);
+        mb_hexa_pts(b, V3(-hw + 0.08f, s.h1, cz0), V3(hw - 0.08f, s.h1, cz0), V3(hw - 0.08f, s.h1, cz0 + 0.05f), V3(-hw + 0.08f, s.h1, cz0 + 0.05f),
+                    V3(-hw + 0.12f, s.h1 + 0.38f, cz0 + 0.32f), V3(hw - 0.12f, s.h1 + 0.38f, cz0 + 0.32f), V3(hw - 0.12f, s.h1 + 0.38f, cz0 + 0.36f), V3(-hw + 0.12f, s.h1 + 0.38f, cz0 + 0.36f), glass);
+        mb_box(b, V3(0, s.h1 - 0.02f, (cz0 + cz1) * 0.5f), V3(hw - 0.12f, 0.03f, (cz1 - cz0) * 0.5f), dash);
+        mb_box(b, V3(0, s.h1 + 0.08f, cz0 + 0.2f), V3(hw - 0.15f, 0.1f, 0.12f), dash);
+        for (int k = -1; k <= 1; k += 2) {
+            mb_box(b, V3(k * 0.38f, s.h1 + 0.05f, cz0 + 0.95f), V3(0.24f, 0.08f, 0.26f), seat);
+            mb_box(b, V3(k * 0.38f, s.h1 + 0.35f, cz0 + 1.2f), V3(0.24f, 0.3f, 0.06f), seat);
+        }
+        mb_box(b, V3(0, s.h1 + 0.02f, cz1 - 0.05f), V3(hw - 0.1f, 0.06f, 0.25f), paint);
+        return;
+    }
     mb_hexa_pts(b,
                 V3(-hw + 0.05f, s.h1, cz0), V3(hw - 0.05f, s.h1, cz0), V3(hw - 0.05f, s.h1, cz1), V3(-hw + 0.05f, s.h1, cz1),
                 V3(-hw + ci, s.h2, cz0 + s.windshieldSlope), V3(hw - ci, s.h2, cz0 + s.windshieldSlope), V3(hw - ci, s.h2, cz1 - s.rearSlope), V3(-hw + ci, s.h2, cz1 - s.rearSlope),
@@ -361,6 +408,23 @@ static void build_car_body(MeshBuilder* b, const CarShape& s, int type) {
         // checker stripe
         for (int i = 0; i < 8; i++)
             mb_box(b, V3(-hw - 0.006f, s.h1 - 0.12f, nz + 1.2f + i * 0.3f), V3(0.01f, 0.05f, 0.07f), vcol(i % 2 ? 0x111111 : 0xF5F5F5, MAT_PLAIN));
+    }
+    if (type == VT_MUSCLE) {
+        // hood scoop + racing stripes
+        mb_box(b, V3(0, s.h1 + 0.06f, nz + s.hoodLen * 0.5f), V3(0.28f, 0.06f, 0.4f), dark);
+        mb_box(b, V3(-0.18f, s.h1 + 0.006f, (nz + tz) * 0.5f), V3(0.08f, 0.005f, hl - 0.05f), vcol(0xF4F4F4, MAT_PAINT));
+        mb_box(b, V3(0.18f, s.h1 + 0.006f, (nz + tz) * 0.5f), V3(0.08f, 0.005f, hl - 0.05f), vcol(0xF4F4F4, MAT_PAINT));
+        mb_box(b, V3(-hw + 0.25f, s.h0 + 0.18f, tz + 0.08f), V3(0.06f, 0.05f, 0.08f), chrome);
+        mb_box(b, V3(hw - 0.25f, s.h0 + 0.18f, tz + 0.08f), V3(0.06f, 0.05f, 0.08f), chrome);
+    }
+    if (type == VT_SUPER) {
+        // big wing + side intakes + diffuser
+        mb_box(b, V3(0, s.h1 + 0.36f, tz - 0.2f), V3(hw - 0.05f, 0.025f, 0.22f), dark);
+        mb_box(b, V3(-hw + 0.35f, s.h1 + 0.18f, tz - 0.2f), V3(0.03f, 0.18f, 0.1f), dark);
+        mb_box(b, V3(hw - 0.35f, s.h1 + 0.18f, tz - 0.2f), V3(0.03f, 0.18f, 0.1f), dark);
+        mb_box(b, V3(-hw - 0.005f, s.h0 + 0.28f, 0.6f), V3(0.012f, 0.14f, 0.6f), dark);
+        mb_box(b, V3(hw + 0.005f, s.h0 + 0.28f, 0.6f), V3(0.012f, 0.14f, 0.6f), dark);
+        mb_box(b, V3(0, s.h0 - 0.02f, tz - 0.1f), V3(hw - 0.2f, 0.06f, 0.12f), dark);
     }
     if (type == VT_SPORTS) {
         // spoiler
@@ -410,6 +474,17 @@ static void build_vehicle_meshes() {
     cs = {5.2f, 2.0f, 0.42f, 1.1f, 2.2f, 0.8f, 0.1f, 0.06f, 0.05f, 0.55f, 0.02f};
     build_car_body(&b, cs, VT_VAN);
     g_mesh[MESH_VEH0 + VT_VAN] = mb_build(&b); mb_reset(&b);
+    cs = {4.9f, 1.95f, 0.34f, 0.88f, 1.3f, 2.0f, 1.05f, 0.14f, 0.05f, 0.75f, 0.55f};
+    build_car_body(&b, cs, VT_MUSCLE);
+    g_mesh[MESH_VEH0 + VT_MUSCLE] = mb_build(&b); mb_reset(&b);
+    cs = {4.5f, 1.85f, 0.34f, 0.86f, 1.25f, 1.55f, 1.0f, 0.1f, 0.06f, 0.5f, 0.3f};
+    build_car_body(&b, cs, VT_CONVERT);
+    g_mesh[MESH_VEH0 + VT_CONVERT] = mb_build(&b); mb_reset(&b);
+    cs = {4.6f, 2.05f, 0.28f, 0.66f, 1.12f, 1.7f, 1.25f, 0.2f, 0.25f, 0.95f, 0.75f};
+    build_car_body(&b, cs, VT_SUPER);
+    g_mesh[MESH_VEH0 + VT_SUPER] = mb_build(&b); mb_reset(&b);
+    mb_box(&b, V3(0, 0, 0), V3(0.01f, 0.01f, 0.01f), 0);   // bike body comes from assets.cpp
+    g_mesh[MESH_VEH0 + VT_BIKE] = mb_build(&b); mb_reset(&b);
 
     // ---- boat (origin at waterline-ish, y=0 = keel bottom) ----
     {
@@ -703,6 +778,10 @@ static void car_forces(Vehicle& v, float dt) {
     float maxSteer = d.steerMax * lerpf(1.0f, 0.28f, saturate(fabsf(speedF) / 45.0f));
     float target = v.inSteer * maxSteer;
     v.steer = move_towards(v.steer, target, dt * 3.5f);
+    if (d.bike) {
+        float wantLean = v.inSteer * saturate(fabsf(speedF) / 16.0f) * 0.75f;
+        v.lean = approach_exp(v.lean, wantLean, 5.0f, dt);
+    }
 
     float throttle = v.inThrottle, brake = v.inBrake;
     // reverse logic: brake when moving forward, else reverse
@@ -807,6 +886,14 @@ static void car_forces(Vehicle& v, float dt) {
         }
         // downforce
         if (v.groundedWheels > 0) b.force += -up * (d.downforce * speed * speed);
+        if (d.bike) {
+            // rider balance: hold the frame upright (the lean is only visual)
+            float roll = asinf(clampf(dot(right, V3(0, 1, 0)), -1, 1));
+            float rollRate = dot(b.angVel, fwd);
+            b.torque += fwd * (roll * d.mass * 55.0f - rollRate * d.mass * 9.0f);
+            float pitch = asinf(clampf(dot(fwd, V3(0, 1, 0)), -1, 1));
+            if (v.groundedWheels > 0) b.torque += right * (-pitch * d.mass * 4.0f) * 0.0f;
+        }
         // aero drag
         b.force += -b.vel * (speed * 0.38f);
         // air control
@@ -1230,6 +1317,7 @@ static void vehicle_render(const Vehicle& v, float alpha, bool night) {
     const VehicleDef& d = vdef(&v);
     v3 pos = lerp(v.prevPos, v.rb.pos, alpha);
     quat rot = qnlerp(v.prevRot, v.rb.rot, alpha);
+    if (d.bike) rot = rot * qaxis(V3(0, 0, 1), -v.lean);
     m3 R = m3_from_quat(rot);
     v3 meshOff = V3(0, -d.comY, 0);
     v3 bodyPos = pos + m3_mul(R, meshOff);
@@ -1245,14 +1333,16 @@ static void vehicle_render(const Vehicle& v, float alpha, bool night) {
     dyn_add(MESH_VEH0 + v.type, inst_make(bodyPos, rot, V3(1, 1, 1), V4(col, 1), V4(0, 0, 0, (float)flags)));
     // wheels
     for (int i = 0; i < d.nWheels; i++) {
+        if (d.bike && (i == 1 || i == 3)) continue;   // two wheels, centered
         float ext = d.suspLen - (v.wheelContact[i] ? v.wheelComp[i] : 0.0f);
         v3 lp = d.wheelPos[i] + V3(0, -ext, 0);
+        if (d.bike) lp.x = 0;
         v3 wp = pos + m3_mul(R, lp);
         float sa = d.steerWheel[i] ? v.steer : 0.0f;
         quat q = rot * qyaw(-sa) * qaxis(V3(1, 0, 0), -v.wheelRot[i]);
         float side = d.wheelPos[i].x < 0 ? -1.0f : 1.0f;
         (void)side;
-        dyn_add(MESH_WHEEL, inst_make(wp, q, V3(d.wheelW, d.wheelR, d.wheelR), V4(1, 1, 1, 1), V4(0, 0, 0, 0)));
+        dyn_add(MESH_WHEEL, inst_make(wp, q, V3(d.bike ? 0.13f : d.wheelW, d.wheelR, d.wheelR), V4(1, 1, 1, 1), V4(0, 0, 0, 0)));
     }
     if (d.cls == VC_HELI) {
         v3 rp = pos + m3_mul(R, V3(0, 2.75f, -0.2f) + meshOff);

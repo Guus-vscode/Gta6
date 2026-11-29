@@ -30,6 +30,7 @@ static void on_vehicle_hit_vehicle(int a, int b, float dv) {
         wanted_crime(1, o.rb.pos, 1000.0f);
     }
     if (o.ai == AI_TRAFFIC && dv > 6.0f) o.ai = AI_PANIC;
+    o.playerHitT = G.time + 0.001f;
 }
 
 // ---------------------------------------------------------------------
@@ -45,10 +46,11 @@ static int spawn_kind_vehicle(int kind) {
         case SPAWN_BOAT: return VT_BOAT;
         case SPAWN_SPORTS: return VT_SPORTS;
         case SPAWN_POLICE: return VT_POLICE;
-        case SPAWN_BEACH_CAR: return VT_SPORTS;
+        case SPAWN_BEACH_CAR: return rng_chance(&g_gameRng, 0.5f) ? VT_CONVERT : (rng_chance(&g_gameRng, 0.5f) ? VT_BIKE : VT_SPORTS);
         default: {
             float r = rng_f(&g_gameRng);
-            return r < 0.3f ? VT_SEDAN : r < 0.55f ? VT_COMPACT : r < 0.7f ? VT_SUV : r < 0.8f ? VT_PICKUP : r < 0.9f ? VT_VAN : VT_SPORTS;
+            return r < 0.26f ? VT_SEDAN : r < 0.46f ? VT_COMPACT : r < 0.58f ? VT_SUV : r < 0.66f ? VT_PICKUP : r < 0.74f ? VT_VAN :
+                   r < 0.80f ? VT_MUSCLE : r < 0.86f ? VT_CONVERT : r < 0.92f ? VT_BIKE : r < 0.96f ? VT_SUPER : VT_SPORTS;
         }
     }
 }
@@ -479,8 +481,8 @@ static void audio_update(float dt) {
         else if (d.cls == VC_HELI) kind = ENG_HELI;
         else if (v.type == VT_JET) kind = ENG_JET;
         else if (d.cls == VC_PLANE) kind = ENG_PROP;
-        else if (v.type == VT_SPORTS || v.type == VT_POLICE) kind = ENG_SPORTS;
-        else if (v.type == VT_VAN || v.type == VT_PICKUP || v.type == VT_SUV) kind = ENG_BIG;
+        else if (v.type == VT_SPORTS || v.type == VT_POLICE || v.type == VT_SUPER || v.type == VT_BIKE || v.type == VT_CONVERT) kind = ENG_SPORTS;
+        else if (v.type == VT_VAN || v.type == VT_PICKUP || v.type == VT_SUV || v.type == VT_MUSCLE) kind = ENG_BIG;
         if (ev.kind != kind) ev.kind = kind;
         float vol, pan;
         spatial(v.rb.pos, order[e] == G.player.vehicle ? 30.0f : 10.0f, &vol, &pan);

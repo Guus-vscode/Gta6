@@ -38,4 +38,5 @@
 #include "hud.cpp"
 #include "menus.cpp"
 #include "story.cpp"
+#include "radar.cpp"
 #include "game.cpp"

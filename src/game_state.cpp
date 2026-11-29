@@ -438,6 +438,10 @@ static void props_update_and_render(float dt, v3 cam) {
 
 
 static void vehicle_explode(Vehicle& v) {
+    if (!v.wrecked && v.playerHitT > 0 && G.time - v.playerHitT < 15.0f) {
+        if (vdef(&v).cls == VC_HELI || vdef(&v).cls == VC_PLANE) G.st->heliDestroyed++;
+        G.st->carsDestroyed++;
+    }
     v.wrecked = true;
     v.burnTime = 0.01f;
     v.health = 0;

@@ -351,5 +351,6 @@ static void build_extra_meshes() {
         mb_box(&b, V3(0, 0.45f, -0.1f), V3(0.13f, 0.12f, 0.18f), vcol(0x3A3C40, MAT_METAL));
     }
     g_mesh[MESH_BIKE_BODY] = mb_build(&b); mb_reset(&b);
+    g_mesh[MESH_VEH0 + VT_BIKE] = g_mesh[MESH_BIKE_BODY];
     mb_free(&b);
 }

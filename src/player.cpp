@@ -193,6 +193,7 @@ static void explosion_at(v3 p, float radius, float power) {
         float dd = len(d);
         if (dd > radius) continue;
         o.sleeping = false;
+        if (g_blame == -1) o.playerHitT = G.time + 0.001f;
         float f = (radius - dd) / radius;
         o.rb.vel += norm(d + V3(0, 1.5f, 0)) * f * power;
         o.rb.angVel += rng_unit(&g_prng) * f * 2.0f;

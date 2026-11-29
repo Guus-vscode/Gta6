@@ -166,6 +166,7 @@ static bool fire_shot(v3 origin, v3 dir, float range, float damage, int shooter,
         living = true;
     } else if (hitVeh >= 0) {
         Vehicle& v = g_veh[hitVeh];
+        if (shooter == -1) v.playerHitT = G.time + 0.001f;
         vehicle_damage(v, damage * 3.0f);
         v.sleeping = false;
         for (int k = 0; k < 5; k++) spawn_spark(hp, rng_unit(&g_prng) * 4.0f - dir * 3.0f);

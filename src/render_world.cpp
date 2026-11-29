@@ -40,7 +40,7 @@ struct StaticSet {
 };
 
 struct WorldGfx {
-    GLuint noiseTex, cloudTex, heightTex, mapTex, lightTex;
+    GLuint noiseTex, cloudTex, heightTex, mapTex, lightTex, radarTex;
     u8* cloudData;   // CPU copy (R,G) 512x512
     // terrain
     GLuint terrVao, terrVbo, terrIbo;
@@ -190,6 +190,7 @@ static void create_world_textures() {
     // R16F is always filterable (R32F linear filtering is optional on some drivers)
     WG.heightTex = tex_create_2d(HM_V, HM_V, GL_R16F, GL_RED, GL_FLOAT, W.h, true, false, false);
     WG.mapTex = tex_create_2d(1024, 1024, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, W.mapRGBA, true, false, true);
+    WG.radarTex = tex_create_2d(1024, 1024, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, W.radarRGBA, true, false, true);
     create_light_map();
 }
 
