@@ -184,6 +184,7 @@ static void game_update(float dtReal) {
     cops_arrest_check(dt);
     reports_update(dt);
     story_update(dtReal);
+    shops_update(dtReal);
     gps_update(dtReal);
     crowd_update_courts(dt);
     crowd_separation(dt);
@@ -373,6 +374,7 @@ static void submit_world_dynamic(v3 camPos, float t) {
     pickups_render(camPos, t);
     crowd_render(camPos, t);
     story_render(camPos, t);
+    shops_render(camPos, t);
     props_update_and_render(1.0f / 60.0f, camPos);
     collectibles_update(G.player.vehicle >= 0 ? g_veh[G.player.vehicle].rb.pos : G.player.ch.pos, t);
     particles_render(camPos);
@@ -433,6 +435,7 @@ static void render_ui() {
         case GM_PAUSE: pause_menu_draw(); break;
         case GM_MAP: map_screen_draw(); break;
         case GM_PHONE: hud_draw(); phone_draw(); break;
+        case GM_SHOP: shop_draw(); break;
         case GM_WASTED: wasted_draw(); break;
     }
     ui_end();
@@ -466,6 +469,9 @@ static bool menus_input() {
             break;
         case GM_PAUSE:
             if (!pause_menu_input()) return false;
+            break;
+        case GM_SHOP:
+            shop_input();
             break;
         case GM_MAP:
             map_screen_input();
@@ -628,6 +634,16 @@ static void test_scenario(float dt) {
             }
         }
         p.ch.vel = V3(0, 0, 0);
+    } else if (!strcmp(t, "shop")) {
+        static int st = 0;
+        if (st == 0) { p.ch.pos = g_shopPos[1]; st = 1; }
+        if (G.mode == GM_SHOP && st == 1) {
+            // try a different outfit
+            Look& l = p.ch.look;
+            l.top = TOP_HOODIE; l.jacket = 0xFF4F9A; l.hat = HAT_CAP; l.hatCol = 0x1C1C1C; l.glasses = 1; l.bottom = BOT_SHORTS; l.pants = 0x2E86DE;
+            g_shop.sel = SC_HAT;
+            st = 2;
+        }
     } else if (!strcmp(t, "garage")) {
         static bool made = false;
         if (!made) {
@@ -965,6 +981,7 @@ int game_main(int argc, char** argv) {
     pickups_init();
     crowd_init();
     story_init();
+    shops_init();
     races_init();
     if (!g_opt.noAudio) audio_init();
     G.daySpeed = 1.0f / 60.0f;   // one game hour per real minute
@@ -1086,6 +1103,8 @@ int game_main(int argc, char** argv) {
             if (cutscene_active()) cutscene_camera();
             test_camera_override();
             g_simTime += plat_time() - t0;
+        } else if (G.mode == GM_SHOP) {
+            shop_camera();
         } else {
             // paused: keep the camera still, but let the radio play
         }

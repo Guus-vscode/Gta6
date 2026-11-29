@@ -317,6 +317,8 @@ static void minimap_draw() {
     // story places
     if (radar_xy(SP.shack, &bx, &by)) blip_letter(bx, by, 7.5f * s, rgba8(255, 111, 181), "L");
     if (radar_xy(SP.garage, &bx, &by)) blip_letter(bx, by, 7.5f * s, rgba8(183, 227, 90), "R");
+    for (int i = 0; i < NUM_SHOPS; i++)
+        if (radar_xy(g_shopPos[i], &bx, &by)) blip_letter(bx, by, 7.0f * s, rgba8(190, 110, 255), "C");
     // people: hostiles red, cops blue, partner in their color
     for (int i = 0; i < MAX_PEDS; i++) {
         const Ped& pd = g_peds[i];

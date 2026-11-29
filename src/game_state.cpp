@@ -4,7 +4,7 @@
 //  shared gameplay helpers.
 // =====================================================================
 
-enum GameMode { GM_TITLE, GM_PLAY, GM_PAUSE, GM_MAP, GM_PHONE, GM_HELP, GM_WASTED };
+enum GameMode { GM_TITLE, GM_PLAY, GM_PAUSE, GM_MAP, GM_PHONE, GM_HELP, GM_WASTED, GM_SHOP };
 
 struct Settings {
     float mouseSens;

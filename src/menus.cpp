@@ -549,6 +549,8 @@ static void draw_stats_tab(float x0, float y0, float w, float h) {
 // ---------------------------------------------------------------------
 //  Content: map tab (zoom with the wheel, drag to pan, click = waypoint)
 // ---------------------------------------------------------------------
+static void map_story_icons(float ox, float oy, float size, float x0, float y0, float w, float h);   // shops.cpp
+
 static void draw_map_tab(float x0, float y0, float w, float h) {
     float s = g_ui.scale;
     ui_rect(x0, y0, w, h, CA(8, 14, 26, 230));
@@ -581,6 +583,7 @@ static void draw_map_tab(float x0, float y0, float w, float h) {
     }
     for (int i = 0; i < g_nRaces; i++)
         if (toMap(race_marker_pos(i), &x, &y)) { ui_rect(x - 6 * s, y - 6 * s, 12 * s, 12 * s, CA(60, 220, 255, 255)); }
+    map_story_icons(ox, oy, size, x0, y0, w, h);
     if (G.hasWaypoint && toMap(G.waypoint, &x, &y)) ui_star(x, y, 12 * s, CA(255, 80, 200, 255));
     Player& p = G.player;
     v3 pp = p.vehicle >= 0 ? g_veh[p.vehicle].rb.pos : p.ch.pos;

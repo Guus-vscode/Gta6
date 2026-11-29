@@ -333,11 +333,12 @@ static void character_render(const Character& c, float timeNow) {
     auto T = [&](v3 lp) { return tb + qrot(torsoQ, lp * s); };
     // abdomen + chest
     float chestW = (fem ? 0.165f : 0.2f) * bw, waistW = (fem ? 0.13f : 0.155f) * bw;
-    add_rbox(root, T(V3(0, 0.1f, 0)), torsoQ, V3(waistW, 0.12f * s, 0.098f * bw), L.top == TOP_SWIM && !fem ? skin : torsoOuter == outer && L.top != TOP_FLORAL ? topC : torsoOuter,
-             (L.top == TOP_SWIM && !fem) ? MAT_SKIN : MAT_CLOTH);
+    bool openFront = L.top == TOP_JACKET || L.top == TOP_SUIT;   // the shirt shows under an open jacket
+    u32 bellyC = L.top == TOP_SWIM ? skin : (openFront ? topC : torsoOuter);
+    add_rbox(root, T(V3(0, 0.1f, 0)), torsoQ, V3(waistW, 0.12f * s, 0.098f * bw), bellyC, L.top == TOP_SWIM ? MAT_SKIN : MAT_CLOTH);
     add_rbox(root, T(V3(0, 0.31f, 0.005f)), torsoQ, V3(chestW, 0.14f * s, 0.112f * bw), L.top == TOP_SWIM ? skin : torsoOuter, L.top == TOP_SWIM ? MAT_SKIN : MAT_CLOTH);
     if (L.top == TOP_SWIM && fem) add_rbox(root, T(V3(0, 0.31f, -0.02f)), torsoQ, V3(chestW * 0.95f, 0.06f, 0.1f * bw), topC);
-    if (fem) add_rbox(root, T(V3(0, 0.3f, -0.085f)), torsoQ, V3(chestW * 0.75f, 0.05f, 0.04f), L.top == TOP_SWIM ? topC : (torsoOuter == outer && L.top != TOP_FLORAL ? topC : torsoOuter));
+    if (fem) add_rbox(root, T(V3(0, 0.3f, -0.085f)), torsoQ, V3(chestW * 0.75f, 0.05f, 0.04f), L.top == TOP_SWIM ? topC : (openFront ? topC : torsoOuter));
     // open jacket / suit: show the shirt underneath with a front strip
     if (L.top == TOP_JACKET || L.top == TOP_SUIT) {
         add_rbox(root, T(V3(0, 0.24f, -0.103f * bw)), torsoQ, V3(0.06f * bw, 0.2f * s, 0.012f), topC);
