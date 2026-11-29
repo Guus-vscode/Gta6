@@ -14,3 +14,6 @@
 /tools/*.tar.xz
 .zig-cache/
 zig-cache/
+bots/out/
+neonpalms-dev
+__pycache__/

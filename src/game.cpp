@@ -17,9 +17,13 @@ struct Options {
     bool fullscreen;
     bool noAudio;
     int weather;
+    const char* report;   // bot audit: write metrics here at exit
+    bool haveArea;
+    v3 area;              // --area x,z: place the player there
 };
 
 static Options g_opt;
+static int g_deathCount;   // for the bot audit
 
 static void parse_options(int argc, char** argv, Options* o) {
     memset(o, 0, sizeof(*o));
@@ -37,6 +41,8 @@ static void parse_options(int argc, char** argv, Options* o) {
         else if (!strcmp(argv[i], "--fullscreen")) o->fullscreen = true;
         else if (!strcmp(argv[i], "--noaudio")) o->noAudio = true;
         else if (!strcmp(argv[i], "--weather") && i + 1 < argc) o->weather = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--report") && i + 1 < argc) o->report = argv[++i];
+        else if (!strcmp(argv[i], "--area") && i + 1 < argc) { sscanf(argv[++i], "%f,%f", &o->area.x, &o->area.z); o->haveArea = true; }
         else if (!strcmp(argv[i], "--cam") && i + 1 < argc) {
             float yawDeg = 0, pitchDeg = 0;
             sscanf(argv[++i], "%f,%f,%f,%f,%f", &o->camPos.x, &o->camPos.y, &o->camPos.z, &yawDeg, &pitchDeg);
@@ -130,7 +136,7 @@ static void game_update(float dtReal) {
             G.stationTimer = 3.0f;
         }
         if (padp(PAD_RIGHT) && p.vehicle >= 0) { G.station = (G.station + 1) % 4; G.stationTimer = 3.0f; }
-        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0 && strcmp(g_opt.test, "para") != 0 && strcmp(g_opt.test, "swim") != 0 && strcmp(g_opt.test, "lineup") != 0 && strcmp(g_opt.test, "garage") != 0;
+        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0 && strcmp(g_opt.test, "para") != 0 && strcmp(g_opt.test, "swim") != 0 && strcmp(g_opt.test, "lineup") != 0 && strcmp(g_opt.test, "garage") != 0 && strcmp(g_opt.test, "mission1") != 0;
         if (p.vehicle >= 0 && !directTest) player_vehicle_controls(dt);
         player_weapons(dt);
     }
@@ -203,6 +209,7 @@ static void game_update(float dtReal) {
         bool dead = p.ch.health <= 0;
         bool arrested = g_wanted.arrestTimer > 3.0f;
         if (dead || arrested) {
+            g_deathCount++;
             story_on_player_down(arrested);
             G.mode = GM_WASTED;
             p.deathTimer = 0;
@@ -521,8 +528,98 @@ static void title_camera(float dt) {
 // ---------------------------------------------------------------------
 //  Automated test scenarios (used during development; --test <name>)
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+//  Bot audit: checks the world for problems while a bot plays
+// ---------------------------------------------------------------------
+struct Audit {
+    int frames;
+    double frameMsSum, frameMsMax, simMsSum;
+    int nan, fell, inBuildings, onRoad, glErrors, deaths, checks;
+    int stuckTraffic, trafficSamples;
+    int pedSum, vehSum;
+    float stuckT[MAX_VEHICLES];
+    int maxWanted;
+    int missionState;
+};
+static Audit g_audit;
+
+static bool bad_v3(v3 p) { return !(p.x == p.x && p.y == p.y && p.z == p.z) || fabsf(p.x) > 1e6f || fabsf(p.y) > 1e6f || fabsf(p.z) > 1e6f; }
+
+static void audit_frame(float frameMs, float simMs, float dt) {
+    Audit& a = g_audit;
+    a.frames++;
+    a.frameMsSum += frameMs;
+    if (a.frames > 30 && frameMs > a.frameMsMax) a.frameMsMax = frameMs;
+    a.simMsSum += simMs;
+    if (g_wanted.stars > a.maxWanted) a.maxWanted = g_wanted.stars;
+    // per-vehicle stuck timers (traffic that should be moving)
+    for (int i = 0; i < MAX_VEHICLES; i++) {
+        Vehicle& v = g_veh[i];
+        if (!v.active || v.ai != AI_TRAFFIC || v.wrecked) { a.stuckT[i] = 0; continue; }
+        if (len(v.rb.vel) < 0.3f) a.stuckT[i] += dt; else a.stuckT[i] = 0;
+    }
+    if (a.frames % 30 != 0) return;
+    a.checks++;
+    int peds = 0, vehs = 0;
+    if (bad_v3(G.player.ch.pos)) a.nan++;
+    for (int i = 0; i < MAX_VEHICLES; i++) {
+        Vehicle& v = g_veh[i];
+        if (!v.active) continue;
+        vehs++;
+        if (bad_v3(v.rb.pos) || bad_v3(v.rb.vel)) a.nan++;
+        float g = terrain_height(v.rb.pos.x, v.rb.pos.z);
+        if (v.rb.pos.y < g - 6.0f && g > 1.0f) a.fell++;
+        if (v.ai == AI_TRAFFIC) { a.trafficSamples++; if (a.stuckT[i] > 35.0f) a.stuckTraffic++; }
+    }
+    static int ids[64];
+    for (int i = 0; i < MAX_PEDS; i++) {
+        Ped& p = g_peds[i];
+        if (!p.active) continue;
+        peds++;
+        if (bad_v3(p.ch.pos)) { a.nan++; continue; }
+        if (p.ch.state != CS_WALK || p.dead) continue;
+        float g = world_ground(p.ch.pos + V3(0, 1.0f, 0), 1.0f);
+        if (p.ch.pos.y < g - 2.0f) a.fell++;
+        // inside a building?
+        v3 c = p.ch.pos + V3(0, 1.0f, 0);
+        int n = world_query(c - V3(0.3f, 0.3f, 0.3f), c + V3(0.3f, 0.3f, 0.3f), ids, 64);
+        for (int k = 0; k < n; k++) {
+            const Collider& col = W.cols[ids[k]];
+            if (!(col.flags & COLF_BUILDING) || (col.flags & COLF_DISABLED)) continue;
+            v3 nrm; float pen;
+            if (collide_sphere(col, c, 0.15f, &nrm, &pen) && pen > 0.25f) { a.inBuildings++; break; }
+        }
+        // standing in a driving lane (not while crossing at a zebra)
+        if (p.act == ACT_SIDEWALK && p.navState != 2) {
+            RoadHit rh;
+            if (road_nearest(p.ch.pos.x, p.ch.pos.z, 20.0f, &rh)) {
+                const RoadEdge& e = W.edges[rh.edge];
+                if (e.type != ROAD_RUNWAY && e.type != ROAD_APRON && rh.dist < e.halfW - 0.8f) a.onRoad++;
+            }
+        }
+    }
+    a.pedSum += peds;
+    a.vehSum += vehs;
+    a.missionState = g_m.state;
+}
+
+static void audit_write() {
+    if (!g_opt.report) return;
+    Audit& a = g_audit;
+    FILE* f = fopen(g_opt.report, "w");
+    if (!f) return;
+    int n = maxi(a.frames, 1), c = maxi(a.checks, 1);
+    fprintf(f, "test=%s frames=%d avgFrameMs=%.1f maxFrameMs=%.1f simMs=%.3f nan=%d fell=%d inBuildings=%d onRoad=%d glErrors=%d deaths=%d "
+               "stuckTraffic=%d trafficSamples=%d avgPeds=%.1f avgVehicles=%.1f maxWanted=%d mission=%d storyStep=%d money=%d hp=%.0f\n",
+            g_opt.test ? g_opt.test : "-", a.frames, a.frameMsSum / n, a.frameMsMax, a.simMsSum / n, a.nan, a.fell, a.inBuildings, a.onRoad, a.glErrors,
+            g_deathCount, a.stuckTraffic, a.trafficSamples, (float)a.pedSum / c, (float)a.vehSum / c, a.maxWanted, a.missionState, G.save.storyStep, G.money,
+            G.player.ch.health);
+    fclose(f);
+}
+
 static float g_testT;
 static double g_simTime;
+static double g_lastSimMs;
 static int g_simFrames;
 static void test_scenario(float dt) {
     if (!g_opt.test) return;
@@ -634,6 +731,44 @@ static void test_scenario(float dt) {
             }
         }
         p.ch.vel = V3(0, 0, 0);
+    } else if (!strcmp(t, "area")) {
+        // generic area bot: stand somewhere and let the camera circle
+        static bool placed = false;
+        if (!placed && g_opt.haveArea) { placed = true; p.ch.pos = ground_at(g_opt.area.x, g_opt.area.z); p.ch.pos.y += 0.05f; }
+        p.ch.vel = V3(0, 0, 0);
+    } else if (!strcmp(t, "bike") || !strcmp(t, "convertible") || !strcmp(t, "jet") || !strcmp(t, "muscle")) {
+        if (p.vehicle < 0) {
+            if (!strcmp(t, "jet")) phone_action(5);
+            else {
+                int vi = spawn_in_front(!strcmp(t, "bike") ? VT_BIKE : (!strcmp(t, "muscle") ? VT_MUSCLE : VT_CONVERT), 6.0f);
+                if (vi >= 0) player_enter_vehicle(vi);
+            }
+        } else {
+            Vehicle& v = g_veh[p.vehicle];
+            if (vdef(&v).cls == VC_PLANE) { v.inLift = 0.6f; v.inPitch = (g_testT > 3 && g_testT < 4) ? -0.4f : 0.0f; }
+            else {
+                v.inThrottle = g_testT < 7 ? 1.0f : 0.0f;
+                v.inBrake = g_testT >= 7 ? 1.0f : 0.0f;
+                v.inSteer = (g_testT > 2.5f && g_testT < 4.0f) ? 0.7f : 0.0f;
+            }
+        }
+    } else if (!strcmp(t, "stats") || !strcmp(t, "story")) {
+        if (g_testT < 0.05f) { pause_open(!strcmp(t, "stats") ? TAB_STATS : TAB_STORY); G.st->gangKills = 7; G.st->taxiFares = 3; G.st->civKills = 2; }
+    } else if (!strcmp(t, "mission1")) {
+        // "Wheels": start, skip the scene, take the car, lose the cops, deliver it
+        static int st = 0;
+        if (st == 0) { G.save.storyStep = 0; G.hero = 0; p.ch.look = hero_look(0); p.ch.pos = mission_start_pos(0); st = 1; }
+        else if (st == 1 && cutscene_active() && g_testT > 1.0f) { g_in.pressed[KEY_ENTER] = 1; st = 2; }
+        else if (st == 2 && g_m.state == MS_RUN && g_m.step == 2 && g_m.veh[0] >= 0) { player_enter_vehicle(g_m.veh[0]); st = 3; }
+        else if (st == 3 && g_m.step == 3 && g_testT > 6.0f) { g_wanted.stars = 0; st = 4; }
+        else if (st == 4 && g_m.step == 4) {
+            // teleport the car to the garage and stop there
+            Vehicle& v = g_veh[g_m.veh[0]];
+            v.rb.pos = SP.garage + V3(0, 1.0f, 0);
+            v.rb.vel = V3(0, 0, 0);
+            v.rb.angVel = V3(0, 0, 0);
+            st = 5;
+        }
     } else if (!strcmp(t, "shop")) {
         static int st = 0;
         if (st == 0) { p.ch.pos = g_shopPos[1]; st = 1; }
@@ -840,6 +975,14 @@ static void test_camera_override() {
         v3 f = V3(-sinf(g_opt.camYaw) * cosf(g_opt.camPitch), sinf(g_opt.camPitch), -cosf(g_opt.camYaw) * cosf(g_opt.camPitch));
         G.cam.target = g_opt.camPos + f * 50.0f;
         G.cam.fov = 65;
+        return;
+    }
+    if (!strcmp(g_opt.test, "area")) {
+        v3 c = G.player.ch.pos + V3(0, 1.5f, 0);
+        float a = g_testT * 0.35f;
+        G.cam.pos = c + V3(sinf(a) * 34.0f, 16.0f, cosf(a) * 34.0f);
+        G.cam.target = c;
+        G.cam.fov = 60;
         return;
     }
     if (!strcmp(g_opt.test, "garage")) {
@@ -1103,6 +1246,7 @@ int game_main(int argc, char** argv) {
             if (cutscene_active()) cutscene_camera();
             test_camera_override();
             g_simTime += plat_time() - t0;
+            g_lastSimMs = (plat_time() - t0) * 1000.0;
         } else if (G.mode == GM_SHOP) {
             shop_camera();
         } else {
@@ -1172,6 +1316,8 @@ int game_main(int argc, char** argv) {
         plat_swap();
         GLenum err = glGetError();
         if (err && frame < 10) log_msg("GL error 0x%x (frame %d)", err, frame);
+        if (err) g_audit.glErrors++;
+        if (g_opt.report) audit_frame((float)((plat_time() - now) * 1000.0), (float)g_lastSimMs, dt);
         // optional frame rate cap (when VSync is off)
         if (!G.settings.vsync && G.settings.fpsLimit > 0 && !G.testMode) {
             static const float caps[5] = {0, 30, 60, 120, 144};
@@ -1180,6 +1326,7 @@ int game_main(int argc, char** argv) {
             if (spent < target - 0.002) plat_sleep_ms((int)((target - spent) * 1000.0) - 1);
         }
     }
+    audit_write();
     game_save();
     plat_shutdown();
     return 0;

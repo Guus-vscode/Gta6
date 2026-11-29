@@ -66,16 +66,19 @@ Er wordt niets in je systeem geïnstalleerd: de compiler blijft in de map `tools
 | **Shift** | sprinten |
 | **Spatie** | springen / parachute openen tijdens een val |
 | **F** | in- en uitstappen (ook auto's stelen 😈) |
-| **Rechtermuis** | richten met het pistool |
-| **Linkermuis** | schieten / slaan |
-| **E** | race starten bij een blauwe marker |
+| **Rechtermuis** | richten (sluipschuttersgeweer: richtkijker) |
+| **Linkermuis** | schieten / slaan / granaat gooien |
+| **R** | herladen |
+| **Tab (vasthouden)** | wapenwiel (slow motion) · **1 - 9** / muiswiel: wapen kiezen |
+| **F4** | wisselen tussen Dani en Teo (buiten missies) |
 | **V** | camera dichtbij / veraf / eerste persoon |
 
-| Auto & boot | |
+| Auto, motor & boot | |
 |---|---|
 | **W / S** | gas / remmen en achteruit |
 | **A / D** | sturen |
 | **Spatie** | handrem (driften!) |
+| **Rechtermuis + linkermuis** | schieten uit het raam (pistool / SMG) |
 | **H** | toeter · **G** sirene (politieauto) |
 | **R** | radiozender wisselen / auto terug op zijn wielen zetten |
 | **C** | achterom kijken |
@@ -88,25 +91,38 @@ Er wordt niets in je systeem geïnstalleerd: de compiler blijft in de map `tools
 | **Shift / Ctrl** | stijgen / dalen | **Q / E** | richtingsroer |
 | **Linkermuis** | raketten | **Linkermuis** | raketten (straaljager) |
 
-**Algemeen:** **M** kaart · **Tab** telefoon (voertuig spawnen, tijd, weer, teleporteren) · **Esc** pauzemenu en instellingen · **F1** besturing · **F11** volledig scherm · **F3** FPS.
-Een Xbox-controller werkt ook.
+**Algemeen:** **M** kaart · **P** telefoon (voertuig spawnen, tijd, weer, teleporteren) · **Esc** menu met kaart, verhaal,
+statistieken en instellingen · **F1** besturing · **F11** volledig scherm · **F3** FPS. Een Xbox-controller werkt ook.
 
 ---
 
 ## Wat zit erin
 
-- **Een eiland van 4 × 4 km**: downtown met wolkenkrabbers, een strandboulevard met pastelkleurige art-deco hotels en neon, buitenwijken met zwembaden, een haven met kranen en containers, een vliegveld, een berg met slingerweg en observatorium, mangrovemoeras, een vuurtoreneiland en een pier met reuzenrad.
-- **Auto's** met echte vering, bandengrip, gewichtsverplaatsing, driften en schade (rook, brand, explosies).
-- **Vliegtuigen, een straaljager, helikopters en speedboten**. Boten dobberen op echte golven, vliegtuigen hebben lift, weerstand en overtrek.
-- **Verkeer** dat rijstroken volgt, stopt voor stoplichten en bochten neemt. **Voetgangers** die rondlopen, dansen op het strand en wegrennen.
-- **Politie** met een wanted-systeem van 5 sterren: achtervolgingen, rammende politieauto's, een helikopter met zoeklicht en arrestaties.
-- **Dag en nacht**: de zon komt op boven zee, gaat onder achter de heuvels, en 's nachts gaan straatlantaarns, neon en ramen aan.
-- **Weer**: wolken, regen met natte reflecterende wegen en onweer met bliksem.
-- **Activiteiten**: 6 races (auto, boot, vliegtuig, helikopter), stunt jumps met slow-motion en 40 verstopte *neon palms*.
-- **Radio** met drie zenders die live muziek genereren: synthwave, lo-fi en eurodance.
-- **Graphics**: atmosferische lucht, Gerstner-golven met schuim, volumetrisch ogende wolken, schaduwen, bloom en ACES-tonemapping. Draait op elke GPU met OpenGL 3.3.
+- **Verhaal "Last Resort"**: de neven Dani Marlowe en Teo Calder hebben zeven dagen om het strandcafé van tante Lou te redden
+  van projectontwikkelaar Victor Kane. Negen missies met tussenfilmpjes en ondertitels: een auto stelen, een vuurgevecht bij
+  Lou's Shack, een helikopterklus op de berg, een achtervolging, een speedbootrace, een bouwplaats opblazen, een nachtelijke
+  inval, een parachutesprong en een finale met een helikopterachtervolging. Je speelt met allebei (wisselen met **F4**).
+- **Wapens**: vuisten, honkbalknuppel, pistool, SMG, shotgun, geweer, sluipschuttersgeweer, raketwerper en granaten, met
+  munitie, herladen, terugslag en een wapenwiel. Wapens, gezondheid en pantser liggen verspreid over het eiland.
+- **Vijanden die terugvechten**: bendeleden die bewaken, gealarmeerd raken en dekking zoeken, en politie die uit de auto stapt.
+- **Reputatie**: wat je doet bepaalt je titel, van *Saint* en *Good Boy/Girl* tot *Criminal*, *Psychotic* en *Irredeemable*.
+- **Een levend eiland**: zonnebaders op handdoeken, zwemmers, volleybal op het strand, kantoormensen met koffie in downtown,
+  havenwerkers met helmen, joggers, reizigers met koffers, feestgangers 's nachts. Voetgangers lopen over de stoep en steken
+  over bij het zebrapad als het licht op groen springt, auto's stoppen voor ze.
+- **Kleding**: drie Sunset Threads-winkels met shirts, jasjes, hoodies, bloemenhemden, pakken, broeken, schoenen, petten,
+  zonnebrillen en kapsels.
+- **Een eiland van 4 × 4 km**: downtown met wolkenkrabbers, een strandboulevard met art-deco hotels en neon, buitenwijken,
+  een haven, een vliegveld, een berg met observatorium, mangrovemoeras, een vuurtoren en een pier met reuzenrad.
+- **Voertuigen**: auto's met vering, bandengrip, driften en schade, een muscle car, een cabrio, een supercar, een motor die
+  de bocht in helt, vliegtuigen, een straaljager, helikopters en speedboten op echte golven.
+- **Politie** met 5 sterren, getuigen die de politie bellen, achtervolgingen, een helikopter met zoeklicht en arrestaties.
+- **Menu's**: een pauzemenu met tabbladen (kaart, verhaal, statistieken, instellingen, spel) en ongeveer 50 instellingen
+  voor beeld, graphics, geluid, besturing, camera, gameplay en HUD. Een draaiende minimap met GPS-route.
+- **Dag en nacht, weer** (wolken, regen met natte reflecterende wegen, onweer), **radio** met drie zenders die live muziek
+  genereren, en atmosferische graphics die op elke GPU met OpenGL 3.3 draaien.
+- **Activiteiten**: 6 races, stunt jumps met slow-motion, taxiritten en 40 verstopte *neon palms*.
 
-Je voortgang (geld, gevonden neon palms, records en instellingen) wordt automatisch opgeslagen in `%APPDATA%\NeonPalms`.
+Je voortgang wordt automatisch opgeslagen in `%APPDATA%\NeonPalms` (Mac: `~/Library/Application Support/NeonPalms`).
 
 ---
 

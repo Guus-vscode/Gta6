@@ -250,8 +250,9 @@ void plat_poll() {
                 bool cmd = (flags & (1ul << 20)) != 0;
                 unsigned short kc = msg_ushort(ev, "keyCode");
                 if (cmd) {
-                    if (type == 10 && kc == 0x0C) g_in.quit = true;                       // Cmd+Q
-                    if (type == 10 && kc == 0x03) plat_set_fullscreen(!g_fullscreen);     // Cmd+F
+                    // Cmd+Q is handled here (so the game can save) instead of by the menu
+                    if (kc == 0x0C) { if (type == 10) g_in.quit = true; forward = false; }
+                    if (kc == 0x03) { if (type == 10) plat_set_fullscreen(!g_fullscreen); forward = false; }   // Cmd+F
                     break;
                 }
                 forward = false;   // swallow game keys (no system beep)
