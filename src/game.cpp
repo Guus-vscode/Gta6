@@ -978,9 +978,15 @@ static void test_camera_override() {
         return;
     }
     if (!strcmp(g_opt.test, "area")) {
+        // orbit the spot, but never inside a building: pull the camera in front of whatever blocks it
         v3 c = G.player.ch.pos + V3(0, 1.5f, 0);
         float a = g_testT * 0.35f;
-        G.cam.pos = c + V3(sinf(a) * 34.0f, 16.0f, cosf(a) * 34.0f);
+        v3 want = c + V3(sinf(a) * 34.0f, 18.0f, cosf(a) * 34.0f);
+        v3 d = want - c;
+        float L = len(d);
+        RayHit h;
+        if (world_raycast(c, d / L, L, &h, COLF_PROP | COLF_TREE)) want = c + d / L * maxf(h.t - 1.0f, 3.0f);
+        G.cam.pos = want;
         G.cam.target = c;
         G.cam.fov = 60;
         return;
