@@ -612,8 +612,8 @@ static void m_paper_trail(float dt) {
             track_veh(1, c);
             if (c >= 0) { g_veh[c].ai = AI_PANIC; g_veh[c].driver = 1; g_veh[c].health = 900; }
             float py = 0;
-            v3 near = snap_to_road(G.player.ch.pos + V3(8, 0, 0), &py);
-            int mine = vehicle_spawn(VT_SPORTS, near, py, 0x3DE0D0);
+            v3 carSpot = snap_to_road(G.player.ch.pos + V3(8, 0, 0), &py);
+            int mine = vehicle_spawn(VT_SPORTS, carSpot, py, 0x3DE0D0);
             track_veh(0, mine);
             objective("Chase the black ~Meridian~ and wreck it.");
             say(SP_ROOK, "I left you a fast car outside. Go.");
