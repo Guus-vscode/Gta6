@@ -812,7 +812,8 @@ static void car_forces(Vehicle& v, float dt) {
         if (v.groundedWheels == 0) {
             v.airTime += dt;
             v3 lw = rb_dir_to_local(&b, b.angVel);
-            v3 tq = V3(-v.inThrottle + v.inBrake, -v.inSteer * 0.6f, -v.inSteer * 0.8f) * (d.mass * 1.8f);
+            float ctl = smoothstepf(0.25f, 0.6f, v.airTime);   // short hops stay stable
+            v3 tq = V3((-v.inThrottle + v.inBrake) * 0.55f, -v.inSteer * 0.6f, -v.inSteer * 0.5f) * (d.mass * 1.8f * ctl);
             if (v.inHandbrake > 0.5f) tq = V3(tq.x, tq.z * 1.5f, 0);
             tq -= lw * (d.mass * 0.4f);
             b.torque += rb_dir_to_world(&b, tq);

@@ -372,7 +372,7 @@ static void title_draw() {
     ui_text_shadow(W_ * 0.5f, H_ - 30 * s, 16 * s, "An original game. Built in C++ with a custom engine.", C(200, 200, 200, 160), ALIGN_CENTER);
 }
 
-static const char* PAUSE_ITEMS[] = {"Resume", "Map", "Phone (sandbox)", "Controls", "Mouse sensitivity", "Invert Y", "Field of view", "Volume", "Music volume", "Shadows", "Render scale", "Fullscreen", "Save & quit"};
+static const char* PAUSE_ITEMS[] = {"Resume", "Map", "Phone (sandbox)", "Controls", "Mouse sensitivity", "Invert Y", "Field of view", "Volume", "Music volume", "Shadows", "Render scale", "VSync", "Fullscreen", "Save & quit"};
 
 static void pause_draw() {
     float s = g_ui.scale;
@@ -392,8 +392,12 @@ static void pause_draw() {
             case 7: snprintf(buf, sizeof(buf), "%s:  %d%%", PAUSE_ITEMS[i], (int)(st.volume * 100 + 0.5f)); break;
             case 8: snprintf(buf, sizeof(buf), "%s:  %d%%", PAUSE_ITEMS[i], (int)(st.music * 100 + 0.5f)); break;
             case 9: snprintf(buf, sizeof(buf), "%s:  %s", PAUSE_ITEMS[i], st.shadows ? "on" : "off"); break;
-            case 10: snprintf(buf, sizeof(buf), "%s:  %d%%", PAUSE_ITEMS[i], (int)(st.resScale * 100 + 0.5f)); break;
-            case 11: snprintf(buf, sizeof(buf), "%s:  %s", PAUSE_ITEMS[i], plat_is_fullscreen() ? "on" : "off"); break;
+            case 10:
+                if (st.autoRes) snprintf(buf, sizeof(buf), "%s:  Auto (%d%%)", PAUSE_ITEMS[i], (int)(G.dynScale * 100 + 0.5f));
+                else snprintf(buf, sizeof(buf), "%s:  %d%%", PAUSE_ITEMS[i], (int)(st.resScale * 100 + 0.5f));
+                break;
+            case 11: snprintf(buf, sizeof(buf), "%s:  %s", PAUSE_ITEMS[i], st.vsync ? "on" : "off"); break;
+            case 12: snprintf(buf, sizeof(buf), "%s:  %s", PAUSE_ITEMS[i], plat_is_fullscreen() ? "on" : "off"); break;
             default: snprintf(buf, sizeof(buf), "%s", PAUSE_ITEMS[i]); break;
         }
         if (sel) ui_rect(W_ * 0.5f - 260 * s, y - 34 * s, 520 * s, 44 * s, C(255, 60, 180, 170));

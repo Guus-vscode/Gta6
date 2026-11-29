@@ -124,6 +124,8 @@ static void stunts_update(float dtReal) {
     if (g_stunt.slowmo > 0) {
         g_stunt.slowmo -= dtReal;
         G.timeScale = 0.38f;
+    } else {
+        G.timeScale = minf(1.0f, G.timeScale + dtReal * 1.5f);
     }
     if (v.groundedWheels >= 2 && g_stunt.air > 0.2f) {
         g_stunt.active = false;
@@ -662,6 +664,59 @@ static void taxi_update(float dt, v3 pp) {
             audio_play_2d(SND_FAIL, 0.6f);
             G.hasWaypoint = false;
             taxi_new_fare(pp);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+//  Ambient life: seagulls over the beach, sail boats in the bay and a
+//  small plane circling the island.
+// ---------------------------------------------------------------------
+static void ambient_life_render(v3 cam, float t) {
+    // seagulls: small flocks circling over the beach and the harbor
+    static const v3 flockCenters[4] = {{1420, 26, -100}, {1430, 30, 520}, {950, 34, -1150}, {1500, 22, 260}};
+    for (int f = 0; f < 4; f++) {
+        v3 c = flockCenters[f];
+        if (dist2(c, cam) > 700.0f * 700.0f) continue;
+        for (int i = 0; i < 7; i++) {
+            float ph = t * (0.18f + 0.03f * i) + i * 0.9f + f * 2.0f;
+            float r = 25.0f + i * 6.0f;
+            v3 p = c + V3(cosf(ph) * r, sinf(ph * 2.3f + i) * 4.0f, sinf(ph) * r * 0.7f);
+            v3 vel = V3(-sinf(ph) * r, 0, cosf(ph) * r * 0.7f);
+            float yaw = atan2f(-vel.x, -vel.z);
+            float flap = sinf(t * 9.0f + i * 1.7f) * 0.5f;
+            quat body = qyaw(yaw) * qaxis(V3(0, 0, 1), -0.25f);
+            dyn_add(MESH_BOX_CENTER, inst_make(p, body, V3(0.12f, 0.12f, 0.5f), V4(0.95f, 0.95f, 0.95f, 1), V4(0, 0, 0, 0)));
+            for (int sgn = -1; sgn <= 1; sgn += 2) {
+                quat wq = body * qaxis(V3(0, 0, 1), sgn * flap);
+                v3 wp = p + qrot(wq, V3(sgn * 0.45f, 0, 0));
+                dyn_add(MESH_BOX_CENTER, inst_make(wp, wq, V3(0.8f, 0.03f, 0.22f), V4(0.9f, 0.9f, 0.92f, 1), V4(0, 0, 0, 0)));
+            }
+        }
+    }
+    // sail boats drifting along the coast
+    for (int i = 0; i < 4; i++) {
+        float ang = t * 0.006f + i * 1.6f;
+        v3 c = V3(1850, 0, 200) + V3(cosf(ang) * 260.0f, 0, sinf(ang) * 700.0f);
+        if (i >= 2) c = V3(700 + cosf(ang) * 150.0f, 0, -1280 + sinf(ang) * 90.0f);
+        if (dist2(c, cam) > 2500.0f * 2500.0f) continue;
+        v3 dir = norm(V3(-sinf(ang) * (i >= 2 ? 150.0f : 260.0f), 0, cosf(ang) * (i >= 2 ? 90.0f : 700.0f)));
+        float wh = wave_height(c.x, c.z);
+        quat q = qyaw(atan2f(-dir.x, -dir.z)) * qaxis(V3(0, 0, 1), sinf(t * 0.9f + i) * 0.06f) * qaxis(V3(1, 0, 0), sinf(t * 1.3f + i) * 0.04f);
+        v3 p = V3(c.x, wh - 0.2f, c.z);
+        dyn_add(MESH_BOX_BASE, inst_make(p, q, V3(2.2f, 1.0f, 7.0f), V4(0.95f, 0.95f, 0.97f, 1), V4(0, 0, 0, 0)));
+        dyn_add(MESH_CYL, inst_make(p + qrot(q, V3(0, 1.0f, -0.5f)), q, V3(0.08f, 9.0f, 0.08f), V4(0.8f, 0.8f, 0.8f, 1), V4(MAT_METAL, 0, 0, 0)));
+        dyn_add(MESH_PRISM, inst_make(p + qrot(q, V3(0, 1.4f, 0.9f)), q * qaxis(V3(0, 0, 1), PI * 0.5f) * qyaw(PI * 0.5f), V3(2.6f, 0.05f, 7.4f), V4(hex3(PASTELS[i * 3 % 10]), 1), V4(MAT_CLOTH, 0, 0, 0)));
+    }
+    // a small plane circling the island
+    {
+        float ang = t * 0.045f;
+        v3 c = V3(cosf(ang) * 1700.0f, 380.0f + sinf(t * 0.1f) * 30.0f, sinf(ang) * 1500.0f);
+        if (dist2(c, cam) < 4000.0f * 4000.0f) {
+            v3 vel = V3(-sinf(ang) * 1700.0f, 0, cosf(ang) * 1500.0f);
+            quat q = qyaw(atan2f(-vel.x, -vel.z)) * qaxis(V3(0, 0, 1), 0.25f);
+            dyn_add(MESH_VEH0 + VT_PLANE, inst_make(c, q, V3(1, 1, 1), V4(0.95f, 0.3f, 0.45f, 1), V4(0, 0, 0, 4)));
+            dyn_add(MESH_PROPELLER, inst_make(c + qrot(q, V3(0, 1.28f, -3.5f)), q * qaxis(V3(0, 0, 1), t * 60.0f), V3(1, 1, 1), V4(1, 1, 1, 1), V4(0, 0, 0, 0)));
         }
     }
 }

@@ -132,7 +132,7 @@ static void character_render(const Character& c, float timeNow) {
     }
     if (horizontal) {
         root.q = qyaw(c.yaw) * qaxis(V3(1, 0, 0), -1.35f);
-        root.p = c.pos + V3(0, 0.6f, 0);
+        root.p = c.pos + V3(0, 0.55f, 0) + qrot(qyaw(c.yaw), V3(0, 0, 0.5f));
     }
     float hipY = 0.95f * s + bob;
     float bulk = L.bulk;

@@ -13,6 +13,7 @@ struct Settings {
     float volume, music;
     bool shadows;
     float resScale;
+    bool autoRes;
     bool vsync;
     bool fullscreen;
     int quality;   // 0 low 1 medium 2 high
@@ -107,6 +108,11 @@ struct Game {
     v2 mapCenter;
     float damageFlash;
     float hitMarker;
+    float dynScale;
+    float frameAvg;
+    float scaleTimer;
+    float scaleRef;
+    float scaleBlock;
     bool showFps;
     float fps;
     int frame;
@@ -128,6 +134,7 @@ static void settings_default(Settings* s) {
     s->music = 0.7f;
     s->shadows = true;
     s->resScale = 1.0f;
+    s->autoRes = true;
     s->vsync = true;
     s->fullscreen = false;
     s->quality = 2;
@@ -137,8 +144,9 @@ static void save_path(char* out, int n) { snprintf(out, n, "%ssave.dat", plat_da
 
 static void game_save() {
     G.save.magic = 0x4D4C504E;  // NPLM
-    G.save.version = 1;
+    G.save.version = 2;
     G.save.money = G.money;
+    G.settings.fullscreen = plat_is_fullscreen();
     G.save.settings = G.settings;
     G.save.hours = G.hours;
     G.save.station = G.station;
@@ -161,7 +169,7 @@ static void game_load() {
     FILE* f = fopen(p, "rb");
     if (f) {
         SaveData s;
-        if (fread(&s, sizeof(s), 1, f) == 1 && s.magic == 0x4D4C504E && s.version == 1) G.save = s;
+        if (fread(&s, sizeof(s), 1, f) == 1 && s.magic == 0x4D4C504E && s.version == 2) G.save = s;
         fclose(f);
     }
     G.settings = G.save.settings;

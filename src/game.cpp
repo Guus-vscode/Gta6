@@ -16,6 +16,7 @@ struct Options {
     const char* test;
     bool fullscreen;
     bool noAudio;
+    int weather;
 };
 
 static Options g_opt;
@@ -35,6 +36,7 @@ static void parse_options(int argc, char** argv, Options* o) {
         else if (!strcmp(argv[i], "--test") && i + 1 < argc) o->test = argv[++i];
         else if (!strcmp(argv[i], "--fullscreen")) o->fullscreen = true;
         else if (!strcmp(argv[i], "--noaudio")) o->noAudio = true;
+        else if (!strcmp(argv[i], "--weather") && i + 1 < argc) o->weather = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--cam") && i + 1 < argc) {
             float yawDeg = 0, pitchDeg = 0;
             sscanf(argv[++i], "%f,%f,%f,%f,%f", &o->camPos.x, &o->camPos.y, &o->camPos.z, &yawDeg, &pitchDeg);
@@ -116,7 +118,7 @@ static void game_update(float dtReal) {
             G.stationTimer = 3.0f;
         }
         if (padp(PAD_RIGHT) && p.vehicle >= 0) { G.station = (G.station + 1) % 4; G.stationTimer = 3.0f; }
-        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0;
+        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0 && strcmp(g_opt.test, "para") != 0 && strcmp(g_opt.test, "swim") != 0;
         if (p.vehicle >= 0 && !directTest) player_vehicle_controls(dt);
         player_weapons(dt);
     }
@@ -267,6 +269,7 @@ static void submit_world_dynamic(v3 camPos, float t) {
             sprite_add(lp, 0.8f, V4(0.9f, 0.95f, 1.0f, 1.0f), 2);
         }
     }
+    ambient_life_render(camPos, t);
     props_update_and_render(1.0f / 60.0f, camPos);
     collectibles_update(G.player.vehicle >= 0 ? g_veh[G.player.vehicle].rb.pos : G.player.ch.pos, t);
     particles_render(camPos);
@@ -304,12 +307,13 @@ static void game_render(float dtReal) {
     if (cam.pos.y > cloudBase && cam.pos.y < cloudTop) incloud = cloud_coverage_cpu(cam.pos.x, cam.pos.z, G.weather.cloud, rp.cloudOffset);
     rp.fogExtra = incloud * 0.02f;
     rp.shadows = G.settings.shadows;
-    rp.resScale = G.settings.resScale;
+    rp.resScale = G.settings.autoRes ? G.dynScale : G.settings.resScale;
     rp.lightPollution = 0.6f;
     // sky (time sliced)
     sky_update(G.hours, cam.pos.y, rp.cloudDark * 0.8f + G.weather.rain * 0.2f, 4, 0.6f);
     sky_upload();
-    update_exposure(dtReal, 1.0f);
+    // storms stay moody instead of being brightened back up by the auto exposure
+    update_exposure(dtReal, 1.0f - 0.35f * rp.cloudDark - 0.15f * G.weather.rain);
     dyn_clear();
     submit_world_dynamic(cam.pos, G.time);
     render_scene(rp);
@@ -387,8 +391,17 @@ static bool menus_input() {
                     case 7: s.volume = clampf(s.volume + 0.1f * d, 0, 1); break;
                     case 8: s.music = clampf(s.music + 0.1f * d, 0, 1); break;
                     case 9: s.shadows = !s.shadows; break;
-                    case 10: s.resScale = clampf(s.resScale + 0.1f * d, 0.5f, 1.0f); break;
-                    case 11: if (ok || dir) plat_set_fullscreen(!plat_is_fullscreen()); break;
+                    case 10:
+                        // cycle: Auto -> 100% -> 90% ... -> 50% -> Auto
+                        if (s.autoRes) { s.autoRes = false; s.resScale = d > 0 ? 1.0f : 0.5f; }
+                        else {
+                            float ns = s.resScale - 0.1f * d;
+                            if (ns > 1.001f || ns < 0.499f) s.autoRes = true;
+                            else s.resScale = clampf(ns, 0.5f, 1.0f);
+                        }
+                        break;
+                    case 11: s.vsync = !s.vsync; apply_settings(); break;
+                    case 12: plat_set_fullscreen(!plat_is_fullscreen()); break;
                     default: break;
                 }
             }
@@ -398,7 +411,7 @@ static bool menus_input() {
                     case 1: G.mode = GM_MAP; G.mapZoom = 1; G.mapCenter = V2(0, 0); break;
                     case 2: G.mode = GM_PHONE; G.menuSel = 0; break;
                     case 3: G.mode = GM_HELP; break;
-                    case 12: game_save(); return false;
+                    case 13: game_save(); return false;
                     default: break;
                 }
             }
@@ -530,6 +543,50 @@ static void test_scenario(float dt) {
             v.inSteer = sinf(g_testT * 0.3f) * 0.3f;
             if (g_wanted.stars < 3) g_wanted.stars = 3;
         }
+    } else if (!strcmp(t, "stunt")) {
+        static int ramp = 0;
+        if (p.vehicle < 0) {
+            // pick a ramp on a long straight and line up 90 m in front of it
+            ramp = 0;
+            for (int i = 0; i < W.ramps.count; i++) if (W.ramps[i].len < 25) { ramp = i; break; }
+            Ramp& r = W.ramps[ramp];
+            v3 f = V3(-sinf(r.yaw), 0, -cosf(r.yaw));
+            v3 sp = r.p - f * 90.0f;
+            sp.y = world_ground(sp + V3(0, 5, 0), 5.0f);
+            int vi = vehicle_spawn(VT_SPORTS, sp + V3(0, 0.2f, 0), r.yaw);
+            if (vi >= 0) player_enter_vehicle(vi);
+            G.cam.yaw = r.yaw;
+            log_msg("  stunt test: ramp %d at (%.0f %.0f) len %.1f height %.1f", ramp, r.p.x, r.p.z, r.len, r.height);
+        } else {
+            Vehicle& v = g_veh[p.vehicle];
+            Ramp& r = W.ramps[ramp];
+            v3 f = V3(-sinf(r.yaw), 0, -cosf(r.yaw));
+            // steer toward the ramp centre line
+            v3 local = rb_dir_to_local(&v.rb, (r.p + f * 10.0f) - v.rb.pos);
+            v.inSteer = clampf(atan2f(local.x, -local.z) * 2.0f, -1, 1);
+            v.inThrottle = 1.0f;
+            v.inBrake = 0;
+        }
+    } else if (!strcmp(t, "para")) {
+        // skydive over the beach, open the parachute, land in the sea and swim back
+        static int stage = 0;
+        if (g_testT < 0.05f) {
+            stage = 0;
+            p.ch.pos = V3(1380, 300, 300);
+            p.ch.vel = V3(0, 0, 0);
+            p.ch.state = CS_AIR;
+            p.ch.onGround = false;
+            G.cam.yaw = -PI * 0.5f;
+        }
+        g_in.down[KEY_W] = 1;
+        if (stage == 0 && g_testT > 3.0f) { g_in.pressed[KEY_SPACE] = 1; stage = 1; }
+    } else if (!strcmp(t, "swim")) {
+        if (g_testT < 0.05f) {
+            p.ch.pos = V3(1560, 0, 300);
+            p.ch.state = CS_WALK;
+            G.cam.yaw = PI * 0.5f;   // face the beach (west)
+        }
+        g_in.down[KEY_W] = 1;
     } else if (!strcmp(t, "taxi")) {
         static int stage = 0;
         if (p.vehicle < 0 && stage == 0) {
@@ -668,8 +725,16 @@ int game_main(int argc, char** argv) {
     G.daySpeed = 1.0f / 60.0f;   // one game hour per real minute
     G.timeScale = 1.0f;
     G.settings.resScale = clampf(G.settings.resScale, 0.5f, 1.0f);
+    G.dynScale = 1.0f;
+    G.scaleTimer = -2.0f;   // ignore start-up hitches
     weather_set(0);
     G.weather.cloud = 0.35f;
+    if (g_opt.weather > 0) {
+        weather_set(g_opt.weather);
+        G.weather.cloud = G.weather.cloudTarget;
+        G.weather.rain = G.weather.rainTarget;
+        G.weather.wetness = G.weather.rain > 0.1f ? 1.0f : 0.0f;
+    }
     if (g_opt.cloud >= 0) { G.weather.cloud = G.weather.cloudTarget = g_opt.cloud; }
     g_wanted.heli = -1;
     for (int i = 0; i < 512; i++) g_spawnVeh[i] = 0;
@@ -711,6 +776,32 @@ int game_main(int argc, char** argv) {
             particles_update(dt);
             population_update(dt, V3(1150, 0, 150));
         } else if (G.mode == GM_PLAY || G.mode == GM_WASTED) {
+            // dynamic resolution: keep the frame rate up on slower GPUs
+            if (!g_opt.test && !g_opt.shot && G.settings.autoRes) {
+                G.frameAvg = lerpf(G.frameAvg > 0 ? G.frameAvg : dt, dt, 0.05f);
+                G.scaleTimer += dt;
+                G.scaleBlock -= dt;
+                if (G.scaleTimer > 1.5f) {
+                    if (G.frameAvg > 0.026f && G.dynScale > 0.55f && G.scaleBlock <= 0) {
+                        if (G.scaleRef > 0 && G.frameAvg > G.scaleRef * 0.93f) {
+                            // the last step didn't help: we're CPU-bound, so undo it and wait
+                            G.dynScale = minf(1.0f, G.dynScale + 0.08f);
+                            G.scaleBlock = 20.0f;
+                            G.scaleRef = 0;
+                        } else {
+                            G.scaleRef = G.frameAvg;
+                            G.dynScale -= 0.08f;
+                        }
+                        G.scaleTimer = 0;
+                    } else if (G.frameAvg < 0.0185f && G.dynScale < 1.0f && G.scaleTimer > 6.0f) {
+                        G.dynScale = minf(1.0f, G.dynScale + 0.05f);
+                        G.scaleTimer = 0;
+                        G.scaleRef = 0;
+                    } else if (G.frameAvg <= 0.026f) {
+                        G.scaleRef = 0;
+                    }
+                }
+            }
             test_scenario(dt);
             double t0 = plat_time();
             game_update(dt);
@@ -734,6 +825,7 @@ int game_main(int argc, char** argv) {
                 g_simTime = 0;
                 g_simFrames = 0;
                 if (!strcmp(g_opt.test, "traffic")) log_traffic();
+                if (!strcmp(g_opt.test, "stunt")) log_msg("  stunt active=%d air=%.2f money=%d timescale=%.2f", g_stunt.active, g_stunt.air, G.money, G.timeScale);
                 if (!strcmp(g_opt.test, "taxi")) log_msg("  taxi active=%d stage=%d fares=%d earned=%d money=%d timer=%.0f", g_taxi.active, g_taxi.stage, g_taxi.fares, g_taxi.earned, G.money, g_taxi.timer);
                 if (!strcmp(g_opt.test, "wanted")) {
                     for (int i = 0; i < MAX_VEHICLES; i++) {

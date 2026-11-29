@@ -332,6 +332,12 @@ void main() {
     lit = mix(lit, skyRadiance(R), F * (0.15 + 0.75 * wet));
     float spec = pow(max(dot(R, uSunDir.xyz), 0.0), 60.0 + 400.0 * wet) * (0.2 + 2.0 * wet);
     lit += uSunColor.rgb * spec * sh;
+    // wet streets mirror the street lamps and neon (glossy smear of the city light map)
+    if (wet > 0.05 && uNight > 0.01) {
+        vec3 rd = normalize(vec3(R.x, 0.0, R.z) + vec3(1e-4));
+        vec3 cl = cityLight(vWP + rd * 2.0, vec3(0.0, 1.0, 0.0)) * 0.5 + cityLight(vWP + rd * 5.0, vec3(0.0, 1.0, 0.0)) * 0.3 + cityLight(vWP + rd * 9.0, vec3(0.0, 1.0, 0.0)) * 0.2;
+        lit += cl * wet * (0.2 + 1.3 * F) * (0.6 + 0.8 * nB.g);
+    }
     oColor = vec4(applyFog(lit, vWP), 1.0);
 }
 )GLSL";

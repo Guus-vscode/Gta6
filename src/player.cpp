@@ -89,6 +89,7 @@ static void player_enter_vehicle(int vi) {
     else if (d.cls == VC_BOAT) msg_sub("Boat: W/S throttle, A/D steer", 4.0f);
     else msg_sub(d.name, 2.0f);
     G.cam.autoTimer = 2.0f;
+    G.stationTimer = 3.0f;
 }
 
 static void player_exit_vehicle(bool force = false) {
@@ -375,15 +376,16 @@ static void player_update_on_foot(float dt) {
     bool sprint = in_sprint();
     float ground = world_ground(c.pos + V3(0, 0.7f, 0), 0.7f);
     float ws = water_surface_at(c.pos.x, c.pos.z);
-    bool inWater = ws > ground + 1.0f && c.pos.y < ws - 0.9f;
+    // hysteresis: once swimming, stay afloat until the water gets shallow
+    bool inWater = ws > ground + 1.0f && c.pos.y < (c.state == CS_SWIM ? ws + 0.4f : ws - 0.9f);
     p.aiming = (g_in.mdown[1] || (g_in.pad && g_in.lt > 0.5f)) && p.weapon == 1 && c.state == CS_WALK && !inWater;
 
     if (c.state == CS_PARACHUTE) {
-        c.vel.y = approach_exp(c.vel.y, -4.5f, 3.0f, dt);
+        c.vel.y = approach_exp(c.vel.y, my < -0.5f ? -10.0f : -6.0f, 3.0f, dt);
         float turn = mx;
         c.yaw -= turn * 1.2f * dt;
         v3 f = V3(-sinf(c.yaw), 0, -cosf(c.yaw));
-        float fs = 8.0f + my * 4.0f;
+        float fs = 9.0f + maxf(my, 0.0f) * 5.0f - (my < -0.5f ? 5.0f : 0.0f);
         c.vel.x = approach_exp(c.vel.x, f.x * fs, 2.0f, dt);
         c.vel.z = approach_exp(c.vel.z, f.z * fs, 2.0f, dt);
         c.pos += c.vel * dt;
@@ -411,7 +413,7 @@ static void player_update_on_foot(float dt) {
             c.state = CS_SWIM;
         }
         c.vel.y = 0;
-        c.pos.y = approach_exp(c.pos.y, ws - 1.15f, 6.0f, dt);
+        c.pos.y = approach_exp(c.pos.y, ws - 0.78f, 6.0f, dt);
         c.onGround = false;
     } else {
         if (c.state == CS_SWIM) c.state = CS_WALK;

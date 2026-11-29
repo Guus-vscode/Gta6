@@ -217,8 +217,8 @@ static void sky_update(float hours, float camAlt, float overcast, int rows, floa
             c = lerp(c, V3(lumc, lumc, lumc) * V3(1.0f, 0.97f, 1.05f), 0.18f * expf(-maxf(d.y, 0.0f) * 10.0f));
             // overcast: desaturate and flatten toward grey
             float lum = c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f;
-            v3 grey = V3(lum, lum, lum) * 0.85f;
-            c = lerp(c, grey, overcast * 0.75f);
+            v3 grey = V3(lum, lum * 1.02f, lum * 1.08f) * 0.85f;
+            c = lerp(c, grey, overcast * 0.8f) * (1.0f - overcast * 0.45f);
             // city light pollution near the horizon at night
             float lp = lightPollution * expf(-maxf(d.y, 0.0f) * 9.0f);
             c += V3(1.0f, 0.55f, 0.32f) * lp * 0.035f;
@@ -234,7 +234,7 @@ static void sky_update(float hours, float camAlt, float overcast, int rows, floa
     v3 tr = sky_transmittance(h0, sd.y);
     float sunAbove = smoothstepf(-0.035f, 0.05f, sd.y);
     g_sky.sunVis = sunAbove;
-    g_sky.sunColor = tr * (3.1f * sunAbove) * (1.0f - overcast * 0.82f);
+    g_sky.sunColor = tr * (3.1f * sunAbove) * (1.0f - overcast * 0.94f);
     v3 trm = sky_transmittance(h0, md.y);
     float moonAbove = smoothstepf(-0.03f, 0.08f, md.y);
     g_sky.moonVis = moonAbove * (1.0f - g_sky.sunVis);
