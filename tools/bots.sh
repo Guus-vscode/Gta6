@@ -42,7 +42,7 @@ BOTS=(
 "22_storm_night|--test area --area 512,-60 --time 21 --weather 3 --frames 300"
 "23_police_chase|--test wanted --time 15 --frames 900"
 "24_shootout|--test combat --time 11 --frames 600"
-"25_mission_wheels|--test mission1 --time 14 --frames 900"
+"25_mission_wheels|--test mission1 --time 14 --frames 1500"
 "26_mission_house_rules|--test mission2 --time 16 --frames 1500"
 "27_clothing_store|--test shop --time 12 --frames 40"
 "28_menu_settings|--test pause --time 12 --frames 30"

@@ -215,10 +215,43 @@ static float node_sidewalk(const RoadNode& n) {
     for (int k = 0; k < n.nEdge; k++) sw = maxf(sw, W.edges[n.edge[k]].sideW);
     return sw > 0 ? sw : 3.0f;
 }
+// make sure a walking point lies on the sidewalk and not in a driving lane
+static v3 onto_sidewalk(v3 p) {
+    for (int it = 0; it < 3; it++) {
+        RoadHit rh;
+        if (!road_nearest(p.x, p.z, 25.0f, &rh)) break;
+        const RoadEdge& e = W.edges[rh.edge];
+        if (e.type == ROAD_RUNWAY || e.type == ROAD_APRON) break;
+        float want = e.halfW + maxf(e.sideW, 1.4f) * 0.5f;
+        if (rh.dist >= e.halfW + 0.35f) break;
+        v3 right = V3(-rh.dir.z, 0, rh.dir.x);
+        float side = rh.lateral >= 0 ? 1.0f : -1.0f;
+        p += right * (side * (want - rh.dist));
+    }
+    return p;
+}
+
 static v3 corner_pos(int ni, int sx, int sz) {
     const RoadNode& n = W.nodes[ni];
     float sw = node_sidewalk(n);
-    return V3(n.p.x + sx * (n.hx + sw * 0.5f), n.p.y + 0.15f, n.p.z + sz * (n.hz + sw * 0.5f));
+    return onto_sidewalk(V3(n.p.x + sx * (n.hx + sw * 0.5f), n.p.y + 0.15f, n.p.z + sz * (n.hz + sw * 0.5f)));
+}
+
+// is this spot free (not inside a building or a big prop)?
+static bool spot_clear(v3 p) {
+    static int ids[64];
+    v3 c = p + V3(0, 1.0f, 0);
+    int n = world_query(c - V3(0.45f, 0.9f, 0.45f), c + V3(0.45f, 0.9f, 0.45f), ids, 64);
+    for (int k = 0; k < n; k++) {
+        const Collider& col = W.cols[ids[k]];
+        if (col.flags & COLF_DISABLED) continue;
+        if (!(col.flags & (COLF_BUILDING | COLF_PROP | COLF_TREE))) continue;
+        v3 nrm;
+        float pen;
+        if (collide_sphere(col, c, 0.35f, &nrm, &pen)) return false;
+        if (collide_sphere(col, p + V3(0, 0.4f, 0), 0.3f, &nrm, &pen)) return false;
+    }
+    return true;
 }
 // neighbour of node ni along +x (dir 0), -x (1), +z (2), -z (3); returns node or -1
 static int node_neighbor(int ni, int dir) {
@@ -692,6 +725,12 @@ static void crowd_spawn(v3 center, int count, int want) {
             int n = 2 + rng_int(&g_crowdRng, 2);
             float baseA = rng_range(&g_crowdRng, 0, TAU);
             bool dance = night && rng_chance(&g_crowdRng, 0.5f) && (d == DIST_DOWNTOWN || d == DIST_BEACH);
+            bool free = spot_clear(sp);
+            for (int k = 0; k < n && free; k++) {
+                float a = baseA + k * TAU / n;
+                free = spot_clear(sp + V3(cosf(a), 0, sinf(a)) * 0.75f);
+            }
+            if (!free) continue;
             for (int k = 0; k < n; k++) {
                 float a = baseA + k * TAU / n;
                 v3 pp = sp + V3(cosf(a), 0, sinf(a)) * 0.75f;
@@ -711,6 +750,7 @@ static void crowd_spawn(v3 center, int count, int want) {
             }
             return;
         }
+        if (!spot_clear(sp)) continue;
         int act;
         int pi = crowd_new_ped(sp, rng_range(&g_pedRng, 0, TAU), d, &act);
         if (pi < 0) return;

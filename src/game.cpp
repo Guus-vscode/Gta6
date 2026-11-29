@@ -587,14 +587,21 @@ static void audit_frame(float frameMs, float simMs, float dt) {
             const Collider& col = W.cols[ids[k]];
             if (!(col.flags & COLF_BUILDING) || (col.flags & COLF_DISABLED)) continue;
             v3 nrm; float pen;
-            if (collide_sphere(col, c, 0.15f, &nrm, &pen) && pen > 0.25f) { a.inBuildings++; break; }
+            if (collide_sphere(col, c, 0.15f, &nrm, &pen) && pen > 0.25f) {
+                a.inBuildings++;
+                if (a.inBuildings <= 6) log_msg("audit: ped in building at (%.1f %.1f %.1f) act=%d mode=%d state=%d district=%d spot=%d", p.ch.pos.x, p.ch.pos.y, p.ch.pos.z, p.act, p.mode, p.ch.state, district_at(p.ch.pos.x, p.ch.pos.z), p.spot);
+                break;
+            }
         }
         // standing in a driving lane (not while crossing at a zebra)
         if (p.act == ACT_SIDEWALK && p.navState != 2) {
             RoadHit rh;
             if (road_nearest(p.ch.pos.x, p.ch.pos.z, 20.0f, &rh)) {
                 const RoadEdge& e = W.edges[rh.edge];
-                if (e.type != ROAD_RUNWAY && e.type != ROAD_APRON && rh.dist < e.halfW - 0.8f) a.onRoad++;
+                if (e.type != ROAD_RUNWAY && e.type != ROAD_APRON && rh.dist < e.halfW - 0.8f) {
+                    a.onRoad++;
+                    if (a.onRoad <= 4) log_msg("audit: walker on road at (%.1f %.1f) edge=%d sideW=%.1f halfW=%.1f grid=%d navState=%d node=%d", p.ch.pos.x, p.ch.pos.z, rh.edge, e.sideW, e.halfW, (int)e.grid, p.navState, p.navNode);
+                }
             }
         }
     }

@@ -1172,7 +1172,9 @@ static bool story_target(v3* out) {
 // ---------------------------------------------------------------------
 static void draw_marker(v3 p, float r, v3 col, float t) {
     float pulse = 1.0f + 0.06f * sinf(t * 4.0f);
-    dyn_add(MESH_MARKER, inst_make(p + V3(0, 0.05f, 0), qyaw(t * 0.5f), V3(r * pulse, 18.0f, r * pulse), V4(col * 2.2f, 1), V4((float)MAT_NEON, 0, 0, 0)));
+    // a thin glowing ring on the ground (two stacked bands, the upper one fainter)
+    dyn_add(MESH_MARKER, inst_make(p + V3(0, 0.05f, 0), qyaw(t * 0.5f), V3(r * pulse, 4.0f, r * pulse), V4(col * 1.6f, 1), V4((float)MAT_NEON, 0, 0, 0)));
+    dyn_add(MESH_MARKER, inst_make(p + V3(0, 0.45f, 0), qyaw(-t * 0.5f), V3(r * pulse * 1.02f, 1.2f, r * pulse * 1.02f), V4(col * 0.8f, 1), V4((float)MAT_NEON, 0, 0, 0)));
     dyn_add(MESH_ARROW, inst_make(p + V3(0, 3.2f + 0.25f * sinf(t * 3.0f), 0), qyaw(t * 1.5f), V3(0.9f, 0.9f, 0.9f), V4(col * 2.0f, 1), V4((float)MAT_NEON, 0, 0, 0)));
     sprite_add(p + V3(0, 0.6f, 0), r * 1.6f, V4(col.x, col.y, col.z, 0.35f), 2);
 }

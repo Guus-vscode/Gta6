@@ -495,7 +495,9 @@ static void phone_action(int item) {
                 for (int a = 0; a < 16 && !ok; a++) {
                     float ang = a * TAU / 16;
                     v3 q = base + V3(cosf(ang) * r, 0, sinf(ang) * r);
-                    if (terrain_height(q.x, q.z) < -2.0f && terrain_height(q.x + 4, q.z) < -2.0f && terrain_height(q.x, q.z + 4) < -2.0f) { found = q; ok = true; }
+                    // open water, not the surf line (so the boat does not start beached)
+                    if (terrain_height(q.x, q.z) < -3.5f && terrain_height(q.x + 8, q.z) < -3.0f && terrain_height(q.x - 8, q.z) < -3.0f &&
+                        terrain_height(q.x, q.z + 8) < -3.0f && terrain_height(q.x, q.z - 8) < -3.0f) { found = q; ok = true; }
                 }
             if (!ok) { msg_sub("No water nearby.", 2.0f); break; }
             if (p.vehicle >= 0) player_exit_vehicle(true);
