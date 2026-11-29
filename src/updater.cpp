@@ -12,9 +12,12 @@
 #if defined(_WIN32)
 #define UPDATE_FILE "NeonPalms.exe"
 #define UPDATE_KEY "windows"
+#elif defined(__APPLE__) && defined(__aarch64__)
+#define UPDATE_FILE "neonpalms-mac-arm64"
+#define UPDATE_KEY "mac_arm64"
 #elif defined(__APPLE__)
-#define UPDATE_FILE "neonpalms-mac"
-#define UPDATE_KEY "mac"
+#define UPDATE_FILE "neonpalms-mac-x64"
+#define UPDATE_KEY "mac_x64"
 #else
 #define UPDATE_FILE "neonpalms-linux"
 #define UPDATE_KEY "linux"

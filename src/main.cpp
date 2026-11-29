@@ -9,6 +9,8 @@
 #include "platform.h"
 #if defined(_WIN32)
 #include "platform_win32.cpp"
+#elif defined(__APPLE__)
+#include "platform_macos.cpp"
 #else
 #include "platform_linux.cpp"
 #endif

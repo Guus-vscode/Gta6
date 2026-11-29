@@ -12,22 +12,37 @@ Alles is procedureel: de wereld, de modellen, de geluiden en zelfs de radiomuzie
 
 ---
 
-## Spelen (Windows)
+## Spelen
 
-1. Klik op GitHub op **Code → Download ZIP** en pak de ZIP uit.
-2. Open de map **`bin`** en dubbelklik op **`NeonPalms.exe`**.
+### Windows
+**Makkelijkst:** download het installatiescript
+**[Installeer-NeonPalms.bat](https://github.com/Guus-vscode/Gta6/raw/HEAD/Installeer-NeonPalms.bat)**
+(Opslaan als `.bat`) en dubbelklik erop. Het script installeert het spel in `%LOCALAPPDATA%\NeonPalms`,
+kijkt op GitHub of er een nieuwere versie is, controleert de download, maakt een snelkoppeling op het
+bureaublad en start het spel. Je kunt het altijd opnieuw draaien om bij te werken.
 
-Je hoeft **niets te installeren**: geen Java, geen .NET, geen runtime. Het spel is één `.exe` van minder dan 1 MB.
+**Of direct:** **[NeonPalms.exe](https://github.com/Guus-vscode/Gta6/raw/HEAD/bin/NeonPalms.exe)**:
+deze link geeft altijd de nieuwste versie. Je hoeft **niets te installeren**: geen Java, geen .NET,
+geen runtime. Het spel is één `.exe` van minder dan 1 MB.
 
 > Windows kan de eerste keer "Windows heeft uw pc beschermd" tonen, omdat het bestand niet digitaal ondertekend is.
 > Klik dan op **Meer info → Toch uitvoeren**.
 
-**Linux:** `bin/neonpalms-linux` (werkt op x86-64 met X11 of XWayland).
+### macOS (Apple silicon en Intel)
+Download **[Installeer-NeonPalms-mac.command](https://github.com/Guus-vscode/Gta6/raw/HEAD/Installeer-NeonPalms-mac.command)**
+en start het in Terminal met `bash ~/Downloads/Installeer-NeonPalms-mac.command`. Het script kiest zelf de juiste
+versie voor jouw Mac, zet **NEON PALMS.app** in `~/Applications` en start het spel.
+Op een Mac is **Cmd+F** volledig scherm en **Cmd+Q** afsluiten (F-toetsen werken met de **fn**-toets).
+
+> De Mac-versie is gebouwd en ondertekend (ad-hoc), maar kon tijdens het maken niet op een echte Mac getest worden.
+
+### Linux
+`bin/neonpalms-linux` (x86-64 met X11 of XWayland).
 
 ### Automatische updates
 
 Net als een game-launcher kijkt het spel bij elke start op GitHub of er een nieuwere versie is
-(`bin/version.txt`). Is die er, dan downloadt het spel de nieuwe `.exe` (je ziet de voortgang op het
+(`bin/version.txt`). Is die er, dan downloadt het spel de nieuwe versie (je ziet de voortgang op het
 titelscherm), controleert het bestand met een SHA-256-vingerafdruk, vervangt de oude versie en start
 zichzelf opnieuw op. Je hoeft dus maar één keer te downloaden. Uitzetten of handmatig zoeken kan via
 **Esc → Settings → Updates**.
