@@ -176,6 +176,8 @@ static void game_update(float dtReal) {
     peds_update(dt, pp);
     cops_arrest_check(dt);
     reports_update(dt);
+    crowd_update_courts(dt);
+    crowd_separation(dt);
     armed_cleanup(pp);
     pickups_update(dt, pp);
     wanted_update(dt);
@@ -301,6 +303,7 @@ static void submit_world_dynamic(v3 camPos, float t) {
     }
     ambient_life_render(camPos, t);
     pickups_render(camPos, t);
+    crowd_render(camPos, t);
     props_update_and_render(1.0f / 60.0f, camPos);
     collectibles_update(G.player.vehicle >= 0 ? g_veh[G.player.vehicle].rb.pos : G.player.ch.pos, t);
     particles_render(camPos);
@@ -538,6 +541,24 @@ static void test_scenario(float dt) {
         if (g_testT > 7.0f && g_testT < 7.05f) { select_weapon(WP_GRENADE); }
         if (g_testT > 7.3f && g_testT < 7.35f) { g_in.mpressed[0] = 1; }
         if (g_testT > 8.0f && g_testT < 8.05f) select_weapon(WP_RIFLE);
+    } else if (!strcmp(t, "beachlife") || !strcmp(t, "crossing")) {
+        static bool placed = false;
+        if (!placed) {
+            placed = true;
+            if (!strcmp(t, "beachlife")) { p.ch.pos = ground_at(1385, 150); }
+            else {
+                // the busiest downtown intersection with a traffic light
+                int best = -1;
+                float bd = 1e9f;
+                for (int i = 0; i < W.nodes.count; i++) {
+                    if (!W.nodes[i].light) continue;
+                    float d = dist_xz(W.nodes[i].p, DOWNTOWN_CENTER);
+                    if (d < bd) { bd = d; best = i; }
+                }
+                if (best >= 0) p.ch.pos = W.nodes[best].p + V3(W.nodes[best].hx + 6, 0.2f, W.nodes[best].hz + 6);
+            }
+        }
+        p.ch.vel = V3(0, 0, 0);
     } else if (!strcmp(t, "lineup")) {
         // character lineup for checking the human renderer
         static int lineup[8];
@@ -681,6 +702,33 @@ static void test_camera_override() {
         G.cam.fov = 65;
         return;
     }
+    if (!strcmp(g_opt.test, "beachlife")) {
+        v3 c = G.player.ch.pos;
+        G.cam.pos = c + V3(-25, 14, 40);
+        G.cam.target = c + V3(25, 0, -10);
+        if (getenv("NP_CLOSE")) {
+            // look at the nearest towel with somebody on it
+            float bd = 1e9f; v3 best = c;
+            for (int i = 0; i < g_spots.count; i++) {
+                if (g_spots[i].ped < 0 || (g_spots[i].kind != SPOT_TOWEL_LIE && g_spots[i].kind != SPOT_TOWEL_SIT)) continue;
+                float d = dist2(g_spots[i].p, c);
+                if (d < bd) { bd = d; best = g_spots[i].p; }
+            }
+            G.cam.pos = best + V3(3.5f, 2.2f, 3.5f);
+            G.cam.target = best + V3(0, 0.3f, 0);
+            G.cam.fov = 55;
+            return;
+        }
+        G.cam.fov = 60;
+        return;
+    }
+    if (!strcmp(g_opt.test, "crossing")) {
+        v3 c = G.player.ch.pos;
+        G.cam.pos = c + V3(14, 16, 22);
+        G.cam.target = c + V3(-8, 0, -8);
+        G.cam.fov = 60;
+        return;
+    }
     if (!strcmp(g_opt.test, "lineup")) {
         v3 c = G.player.ch.pos + V3(-0.75f, 1.2f, -4.0f);
         G.cam.pos = c + V3(0, 0.2f, -4.2f);
@@ -784,6 +832,7 @@ int game_main(int argc, char** argv) {
     ui_init();
     collectibles_init();
     pickups_init();
+    crowd_init();
     races_init();
     if (!g_opt.noAudio) audio_init();
     G.daySpeed = 1.0f / 60.0f;   // one game hour per real minute
@@ -909,6 +958,19 @@ int game_main(int argc, char** argv) {
                 g_simFrames = 0;
                 if (!strcmp(g_opt.test, "traffic")) log_traffic();
                 if (!strcmp(g_opt.test, "stunt")) log_msg("  stunt active=%d air=%.2f money=%d timescale=%.2f", g_stunt.active, g_stunt.air, G.money, G.timeScale);
+                if (!strcmp(g_opt.test, "beachlife") || !strcmp(g_opt.test, "crossing")) {
+                    int acts[10] = {0}, waiting = 0, crossing = 0, n = 0;
+                    for (int i = 0; i < MAX_PEDS; i++) {
+                        Ped& q = g_peds[i];
+                        if (!q.active) continue;
+                        n++;
+                        acts[clampi(q.act, 0, 9)]++;
+                        if (q.act == ACT_SIDEWALK && q.navState == 1) waiting++;
+                        if (q.act == ACT_SIDEWALK && q.navState == 2) crossing++;
+                    }
+                    log_msg("  crowd peds=%d wander=%d sidewalk=%d sit=%d lie=%d chat=%d swim=%d volley=%d dance=%d jog=%d work=%d waiting=%d crossing=%d",
+                            n, acts[0], acts[1], acts[2], acts[3], acts[4], acts[5], acts[6], acts[7], acts[8], acts[9], waiting, crossing);
+                }
                 if (!strcmp(g_opt.test, "combat")) {
                     int alive = group_alive(1), buddy = -1;
                     for (int i = 0; i < MAX_PEDS; i++) if (g_peds[i].active && g_peds[i].faction == FAC_BUDDY) buddy = i;

@@ -15,6 +15,8 @@ enum BottomStyle { BOT_PANTS, BOT_SHORTS, BOT_SKIRT, BOT_SWIM, BOT_COUNT };
 enum HatStyle { HAT_NONE, HAT_CAP, HAT_BEANIE, HAT_SUN, HAT_COWBOY, HAT_HELMET, HAT_COUNT };
 enum HairStyle { HAIR_SHORT, HAIR_LONG, HAIR_BALD, HAIR_BUZZ, HAIR_PONY, HAIR_BUN, HAIR_AFRO, HAIR_BOB, HAIR_COUNT };
 enum ShoeStyle { SHOE_SNEAKER, SHOE_BOOT, SHOE_SANDAL, SHOE_COUNT };
+enum Pose { POSE_NONE, POSE_PHONE, POSE_CHAT, POSE_CROSSED, POSE_HIPS, POSE_WAVE, POSE_SIT_GROUND, POSE_SUNBATHE, POSE_SUNBATHE_HANDS, POSE_CHEER, POSE_VOLLEY };
+enum Held { HELD_NONE, HELD_PHONE, HELD_BAG, HELD_BRIEFCASE, HELD_COFFEE, HELD_SURFBOARD, HELD_SUITCASE, HELD_BALL };
 
 struct Look {
     u32 skin, hair, shirt, pants, shoes;
@@ -52,6 +54,12 @@ struct Character {
     float armor;
     bool riding;     // on a motorbike
     float bikeLean;
+    // ambient life
+    u8 pose;         // Pose
+    u8 held;         // Held item
+    u8 heldCol;      // palette index for held items
+    u8 pad1;
+    float poseT;     // animation clock for gestures
 };
 
 static const u32 SKINS[] = {0xF1C27D, 0xE0AC69, 0xC68642, 0x8D5524, 0xFFDBAC, 0x6B4226, 0xD7A06A};
@@ -217,8 +225,17 @@ static void character_render(const Character& c, float timeNow) {
         torsoRoll = sinf(t * 0.5f) * 0.12f;
         elbowA = elbowB = 0.6f;
     } else if (c.state == CS_SIT) {
-        hipA = hipB = 1.5f; kneeA = kneeB = 1.5f;
-        bob = -0.45f;
+        if (c.pose == POSE_SIT_GROUND) {
+            // on a towel: legs forward, leaning back on the hands
+            hipA = 1.35f; hipB = 1.45f; kneeA = 0.25f; kneeB = 0.9f;
+            bob = -0.84f;
+            torsoPitch = -0.38f;
+            armA = armB = 0.75f; elbowA = elbowB = 0.05f; armSpread = 0.35f;
+        } else {
+            hipA = hipB = 1.5f; kneeA = kneeB = 1.5f;
+            bob = -0.45f;
+            armA = armB = -0.5f; elbowA = elbowB = 0.6f;
+        }
     }
     if (c.riding) {
         hipA = hipB = 1.15f; kneeA = kneeB = 1.6f;
@@ -236,6 +253,11 @@ static void character_render(const Character& c, float timeNow) {
         if (c.state != CS_RAGDOLL) root.p.y = c.pos.y + 0.15f;
         hipA = 0.3f; hipB = -0.4f; kneeA = 0.6f; kneeB = 0.2f; armA = -1.2f; armB = 0.8f; armSpread = 0.6f;
         elbowA = 0.5f; elbowB = 0.3f;
+        if (c.state == CS_LIE && (c.pose == POSE_SUNBATHE || c.pose == POSE_SUNBATHE_HANDS)) {
+            hipA = 0.02f; hipB = 0.35f; kneeA = 0.03f; kneeB = 0.7f;
+            if (c.pose == POSE_SUNBATHE_HANDS) { armA = armB = -2.9f; elbowA = elbowB = 2.3f; armSpread = 0.55f; }
+            else { armA = armB = 0.05f; elbowA = elbowB = 0.1f; armSpread = 0.22f; }
+        }
     }
     if (horizontal) {
         root.q = qyaw(c.yaw) * qaxis(V3(1, 0, 0), -1.35f);
@@ -506,6 +528,89 @@ static void character_render(const Character& c, float timeNow) {
         elL = ik_two_bone(shL, haL, upL, loL, V3(-0.8f, -0.4f, 0.3f));
         elR = ik_two_bone(shR, haR, upL, loL, V3(0.8f, -0.4f, 0.3f));
     }
+    // ambient gestures (only when the hands are free)
+    if (upright && !showGun && c.attackT <= 0 && c.aim < 0.2f && c.pose != POSE_NONE) {
+        float pt = c.poseT;
+        v3 headSide = T(V3(-0.12f, 0.64f, -0.02f));
+        switch (c.pose) {
+            case POSE_PHONE:
+                haL = headSide + V3(-0.02f, -0.02f, -0.04f);
+                elL = ik_two_bone(shL, haL, upL, loL, V3(-0.6f, -0.8f, 0.1f));
+                break;
+            case POSE_CHAT: {
+                float k = sinf(pt * 2.3f), k2 = sinf(pt * 1.7f + 1.0f);
+                haR = T(V3(0.16f, 0.2f + 0.06f * k, -0.25f - 0.05f * k2));
+                elR = ik_two_bone(shR, haR, upL, loL, V3(0.7f, -0.7f, 0.1f));
+                if (k2 > 0.2f) {
+                    haL = T(V3(-0.15f, 0.18f + 0.05f * k2, -0.22f));
+                    elL = ik_two_bone(shL, haL, upL, loL, V3(-0.7f, -0.7f, 0.1f));
+                }
+            } break;
+            case POSE_CROSSED:
+                haR = T(V3(-0.1f, 0.28f, -0.17f)); haL = T(V3(0.1f, 0.3f, -0.15f));
+                elR = ik_two_bone(shR, haR, upL, loL, V3(0.5f, -0.6f, -0.4f));
+                elL = ik_two_bone(shL, haL, upL, loL, V3(-0.5f, -0.6f, -0.4f));
+                break;
+            case POSE_HIPS:
+                haR = T(V3(0.17f, 0.02f, 0.0f)); haL = T(V3(-0.17f, 0.02f, 0.0f));
+                elR = ik_two_bone(shR, haR, upL, loL, V3(1.0f, 0.0f, 0.3f));
+                elL = ik_two_bone(shL, haL, upL, loL, V3(-1.0f, 0.0f, 0.3f));
+                break;
+            case POSE_WAVE: {
+                float k = sinf(pt * 9.0f);
+                haR = shR + V3(0.25f + 0.12f * k, 0.35f, -0.08f);
+                elR = ik_two_bone(shR, haR, upL, loL, V3(1.0f, -0.3f, 0.0f));
+            } break;
+            case POSE_CHEER: {
+                float k = fabsf(sinf(pt * 5.0f));
+                haR = shR + V3(0.12f, 0.4f + 0.1f * k, -0.05f); haL = shL + V3(-0.12f, 0.4f + 0.1f * k, -0.05f);
+                elR = ik_two_bone(shR, haR, upL, loL, V3(1.0f, 0.0f, 0.0f));
+                elL = ik_two_bone(shL, haL, upL, loL, V3(-1.0f, 0.0f, 0.0f));
+            } break;
+            case POSE_VOLLEY: {
+                // ready stance with the forearms together in front
+                haR = T(V3(0.03f, -0.02f, -0.32f)); haL = T(V3(-0.03f, -0.02f, -0.32f));
+                elR = ik_two_bone(shR, haR, upL, loL, V3(0.8f, -0.4f, 0.2f));
+                elL = ik_two_bone(shL, haL, upL, loL, V3(-0.8f, -0.4f, 0.2f));
+            } break;
+            default: break;
+        }
+    }
+    // things people carry
+    if (c.held != HELD_NONE && (upright || c.state == CS_SIT) && !showGun) {
+        static const u32 bagCols[6] = {0xE8D5B0, 0xD93A3A, 0x2E86DE, 0xF5B041, 0x1C1C1C, 0xF06292};
+        u32 bc = bagCols[c.heldCol % 6];
+        v3 dl = norm(haL - elL);
+        switch (c.held) {
+            case HELD_PHONE:
+                add_rbox(root, haL + dl * 0.05f + V3(0, 0.0f, 0), qfrom_to(V3(0, -1, 0), dl), V3(0.035f, 0.07f, 0.008f), 0x111318, MAT_GLASS);
+                break;
+            case HELD_BAG:
+                add_rbox(root, haL + V3(0, -0.17f, 0), qidentity(), V3(0.14f, 0.15f, 0.05f), bc, MAT_CLOTH);
+                add_seg(root, haL + V3(0, 0.0f, 0), haL + V3(0, -0.05f, 0), 0.01f, bc, MAT_CLOTH);
+                break;
+            case HELD_BRIEFCASE:
+                add_rbox(root, haL + V3(0, -0.15f, 0), qidentity(), V3(0.04f, 0.13f, 0.2f), 0x2A1E14, MAT_PLAIN);
+                break;
+            case HELD_COFFEE:
+                dyn_add(MESH_CYL, inst_make(bone_pt(root, haL + V3(0, -0.04f, -0.03f)), root.q, V3(0.035f, 0.12f, 0.035f), V4(hex3(0xF2EFE6), 1), V4((float)MAT_PLAIN, 0, 0, 0)));
+                break;
+            case HELD_SURFBOARD: {
+                // board under the right arm
+                v3 bp = T(V3(0.24f, 0.18f, 0.05f));
+                add_rbox(root, bp, qaxis(V3(0, 0, 1), 0.2f) * qaxis(V3(1, 0, 0), PI * 0.5f - 0.15f), V3(0.035f, 0.95f, 0.26f), bc, MAT_PAINT);
+                haR = bp + V3(0.02f, -0.1f, 0.0f);
+                elR = ik_two_bone(shR, haR, upL, loL, V3(0.8f, -0.6f, 0.0f));
+            } break;
+            case HELD_SUITCASE:
+                add_rbox(root, haL + V3(-0.05f, -0.25f, 0.12f), qidentity(), V3(0.12f, 0.28f, 0.2f), bc, MAT_PLAIN);
+                break;
+            case HELD_BALL:
+                add_sphere(root, haL + V3(0, -0.02f, -0.1f), V3(0.11f, 0.11f, 0.11f), 0xF5F2E8, MAT_PLAIN);
+                break;
+            default: break;
+        }
+    }
     // sleeves + forearms
     u32 sleeveC = L.top == TOP_SUIT || L.top == TOP_JACKET || L.top == TOP_HOODIE || L.top == TOP_FLORAL ? outer : topC;
     float uaR = 0.052f * bw, faR = 0.042f * bw;
@@ -627,6 +732,7 @@ static bool character_ragdoll_step(Character& c, float dt) {
 // ---------------------------------------------------------------------
 //  Pedestrians
 // ---------------------------------------------------------------------
+enum Activity { ACT_WANDER, ACT_SIDEWALK, ACT_SIT, ACT_LIE, ACT_CHAT, ACT_SWIM, ACT_VOLLEY, ACT_DANCE, ACT_JOG, ACT_WORK };
 enum PedMode { PED_WANDER, PED_FLEE, PED_IDLE, PED_COP, PED_DRIVER, PED_COMBAT, PED_FOLLOW, PED_STORY, PED_GUARD };
 enum Faction { FAC_CIVIL, FAC_COP, FAC_GANG, FAC_KANE, FAC_BUDDY };
 
@@ -661,6 +767,17 @@ struct Ped {
     float lastHitT;
     bool killedByPlayer;
     char name[16];   // story characters
+    // ambient behaviour (crowd.cpp)
+    int act;
+    int spot;
+    float actT;
+    int navNode, navSx, navSz, navState, navCame, navAxis;
+    v3 navGoal;
+    float waitT;
+    float chatYaw;
+    v3 home;
+    int courtSlot;
+    bool keepSwim;
 };
 
 #define MAX_PEDS 140
@@ -674,6 +791,9 @@ static int ped_alloc() {
             g_peds[i].active = true;
             g_peds[i].vehicle = -1;
             g_peds[i].ride = -1;
+            g_peds[i].spot = -1;
+            g_peds[i].navNode = -1;
+            g_peds[i].courtSlot = -1;
             return i;
         }
     return -1;
@@ -699,9 +819,13 @@ static void ped_pick_wander_target(Ped& p) {
     p.timer = rng_range(&g_pedRng, 6, 14);
 }
 
+static void crowd_interrupt(Ped& p);
+static bool crowd_ped_update(Ped& p, int self, float dt);
+
 static void ped_flee_from(Ped& p, v3 threat, float time) {
     if (p.mode == PED_COP || p.mode == PED_COMBAT || p.mode == PED_FOLLOW || p.mode == PED_STORY || p.dead) return;
     if (p.mode == PED_GUARD) { p.alertT = 1.0f; return; }
+    crowd_interrupt(p);
     p.mode = PED_FLEE;
     p.threat = threat;
     p.timer = time;
@@ -720,6 +844,7 @@ static void ped_update(Ped& p, int idx, float dt, v3 playerPos) {
     }
     if (c.state == CS_DEAD) { c.stateTime += dt; p.deadT += dt; return; }
     if (c.state == CS_IN_VEHICLE) return;
+    if (p.act != ACT_WANDER && p.mode != PED_FLEE && crowd_ped_update(p, idx, dt)) return;
     if (c.state == CS_LIE) {
         c.stateTime += dt;
         if (c.stateTime > 6.0f) { c.state = CS_WALK; ped_flee_from(p, playerPos, 6.0f); }

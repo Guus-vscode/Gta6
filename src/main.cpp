@@ -32,6 +32,7 @@
 #include "game_state.cpp"
 #include "player.cpp"
 #include "combat.cpp"
+#include "crowd.cpp"
 #include "world_sim.cpp"
 #include "activities.cpp"
 #include "hud.cpp"

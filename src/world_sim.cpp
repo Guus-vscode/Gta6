@@ -101,7 +101,6 @@ static void manage_static_spawns(v3 center) {
 // ---------------------------------------------------------------------
 //  Traffic + police + peds
 // ---------------------------------------------------------------------
-static v3 g_camFwdFlat;
 
 static void spawn_police_unit(v3 center) {
     int vi = traffic_spawn_one(center, G.cam.pos, g_camFwdFlat, VT_POLICE, AI_POLICE);
@@ -233,7 +232,7 @@ static void peds_update(float dt, v3 center) {
         if (!p.active) continue;
         float d = dist_xz(p.ch.pos, center);
         bool vis = point_visible_to_camera(p.ch.pos, G.cam.pos, g_camFwdFlat);
-        if (!p.keep && (d > 220.0f || (d > 160.0f && !vis))) { p.active = false; continue; }
+        if (!p.keep && (d > 220.0f || (d > 160.0f && !vis))) { ped_despawn(p); continue; }
         count++;
         if (ped_is_armed_mode(p)) { armed_ped_update(p, i, dt); continue; }
         ped_update(p, i, dt, G.player.ch.pos);
@@ -293,42 +292,16 @@ static void peds_update(float dt, v3 center) {
             }
         }
     }
-    // spawn new peds near the player on sidewalks / beach
+    // spawn new people around the player (what they do depends on the place)
     static float spawnT = 0;
     spawnT -= dt;
     static const int pedsBy[3] = {30, 55, 85};
     int want = pedsBy[clampi(G.settings.peds, 0, 2)];
     if (G.hours < 6.0f || G.hours > 23.5f) want = want / 3;
-    if (spawnT <= 0 && count < want && W.pedPoints.count > 0) {
+    if (spawnT <= 0) {
         spawnT = 0.05f;
-        for (int tries = 0; tries < 30; tries++) {
-            int pi = rng_int(&g_pedRng, W.pedPoints.count);
-            v3 sp = W.pedPoints[pi];
-            float d = dist_xz(sp, center);
-            if (d < 40.0f || d > 170.0f) continue;
-            if (point_visible_to_camera(sp, G.cam.pos, g_camFwdFlat) && d < 90.0f) continue;
-            int slot = ped_alloc();
-            if (slot < 0) break;
-            Ped& p = g_peds[slot];
-            sp += V3(rng_range(&g_pedRng, -2, 2), 0, rng_range(&g_pedRng, -2, 2));
-            sp.y = world_ground(sp + V3(0, 1, 0), 1.0f);
-            character_init(p.ch, sp, rng_range(&g_pedRng, 0, TAU), random_look(&g_pedRng));
-            p.speed = rng_range(&g_pedRng, 1.1f, 1.6f);
-            p.mode = PED_WANDER;
-            p.beach = terrain_height(sp.x, sp.z) < 4.0f && sp.x > 1280;
-            if (p.beach && rng_chance(&g_pedRng, 0.4f)) {
-                // beach goer: swimwear
-                p.ch.look.top = TOP_SWIM;
-                p.ch.look.bottom = BOT_SWIM;
-                p.ch.look.shirt = PASTELS[rng_int(&g_pedRng, 10)];
-                p.ch.look.pants = p.ch.look.female ? p.ch.look.shirt : PASTELS[rng_int(&g_pedRng, 10)];
-                p.ch.look.shoeStyle = SHOE_SANDAL;
-                if (rng_chance(&g_pedRng, 0.3f)) { p.ch.look.hat = HAT_SUN; p.ch.look.hatCol = 0xF2E6C8; }
-                if (rng_chance(&g_pedRng, 0.5f)) p.ch.look.glasses = 1;
-            }
-            ped_pick_wander_target(p);
-            break;
-        }
+        int burst = g_crowdWarm > 0 ? 6 : 1;
+        for (int k = 0; k < burst; k++) crowd_spawn(center, count + k, want);
     }
 }
 
