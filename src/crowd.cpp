@@ -528,6 +528,21 @@ static bool crowd_ped_update(Ped& p, int self, float dt) {
     // shared movement for walkers
     c.pos.x += c.vel.x * dt;
     c.pos.z += c.vel.z * dt;
+    // stay on the sidewalk unless crossing at a zebra (handles roads that overlap or change width)
+    if ((p.act == ACT_SIDEWALK || p.act == ACT_JOG) && p.navState != 2) {
+        RoadHit rh;
+        if (road_nearest(c.pos.x, c.pos.z, 20.0f, &rh)) {
+            const RoadEdge& e = W.edges[rh.edge];
+            if (e.type != ROAD_RUNWAY && e.type != ROAD_APRON && rh.dist < e.halfW + 0.2f) {
+                v3 right = V3(-rh.dir.z, 0, rh.dir.x);
+                float side = rh.lateral >= 0 ? 1.0f : -1.0f;
+                float push = minf(e.halfW + 0.6f - rh.dist, 3.0f * dt + 0.05f);
+                c.pos += right * (side * push);
+                // the goal is on the wrong spot as well: nudge it the same way
+                p.navGoal = onto_sidewalk(p.navGoal);
+            }
+        }
+    }
     float sp = len_xz(c.vel);
     if (sp > 0.2f) c.yaw += wrap_angle(atan2f(-c.vel.x, -c.vel.z) - c.yaw) * saturate(dt * 8.0f);
     float g = world_ground(c.pos + V3(0, 0.8f, 0), 0.0f);

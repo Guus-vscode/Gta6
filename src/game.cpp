@@ -1295,7 +1295,7 @@ int game_main(int argc, char** argv) {
                 }
                 if (!strcmp(g_opt.test, "gps")) log_msg("  gps active=%d n=%d len=%.0f first=(%.0f %.0f) last=(%.0f %.0f)", (int)g_gps.active, g_gps.n, g_gps.length,
                     g_gps.n ? g_gps.pts[0].x : 0.0f, g_gps.n ? g_gps.pts[0].z : 0.0f, g_gps.n ? g_gps.pts[g_gps.n - 1].x : 0.0f, g_gps.n ? g_gps.pts[g_gps.n - 1].z : 0.0f);
-                if (!strcmp(g_opt.test, "mission2"))
+                if (!strcmp(g_opt.test, "mission2") || !strcmp(g_opt.test, "mission1"))
                     log_msg("  mission state=%d step=%d obj='%s' alive=%d money=%d storyStep=%d line=%d cut=%d", g_m.state, g_m.step, g_m.objective, group_alive(1), G.money, G.save.storyStep, g_lineCount, (int)cutscene_active());
                 if (!strcmp(g_opt.test, "combat")) {
                     int alive = group_alive(1), buddy = -1;
