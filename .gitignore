@@ -17,3 +17,4 @@ zig-cache/
 bots/out/
 neonpalms-dev
 __pycache__/
+bots/missions/

@@ -136,7 +136,7 @@ static void game_update(float dtReal) {
             G.stationTimer = 3.0f;
         }
         if (padp(PAD_RIGHT) && p.vehicle >= 0) { G.station = (G.station + 1) % 4; G.stationTimer = 3.0f; }
-        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0 && strcmp(g_opt.test, "para") != 0 && strcmp(g_opt.test, "swim") != 0 && strcmp(g_opt.test, "lineup") != 0 && strcmp(g_opt.test, "garage") != 0 && strcmp(g_opt.test, "mission1") != 0;
+        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0 && strcmp(g_opt.test, "para") != 0 && strcmp(g_opt.test, "swim") != 0 && strcmp(g_opt.test, "lineup") != 0 && strcmp(g_opt.test, "garage") != 0 && strcmp(g_opt.test, "mission1") != 0 && !(g_opt.test[0] == 'm' && g_opt.test[1] >= '3' && g_opt.test[1] <= '9' && !g_opt.test[2]);
         if (p.vehicle >= 0 && !directTest) player_vehicle_controls(dt);
         player_weapons(dt);
     }
@@ -626,6 +626,113 @@ static void audit_write() {
 
 static float g_testT;
 static double g_simTime;
+
+// ---------------------------------------------------------------------
+//  Mission playthrough bots ("--test m3" .. "m9"): skip scenes, take
+//  shortcuts by teleporting, and check that every mission step fires
+// ---------------------------------------------------------------------
+static void place_vehicle(int vi, v3 pos, float yaw) {
+    if (vi < 0 || !g_veh[vi].active) return;
+    Vehicle& v = g_veh[vi];
+    v.rb.pos = pos + V3(0, vdef(&v).comY + 0.3f, 0);
+    v.rb.rot = qyaw(yaw);
+    v.rb.R = m3_from_quat(v.rb.rot);
+    v.rb.vel = V3(0, 0, 0);
+    v.rb.angVel = V3(0, 0, 0);
+    v.prevPos = v.rb.pos;
+    v.prevRot = v.rb.rot;
+    v.sleeping = false;
+}
+
+static void kill_group(int group) {
+    for (int i = 0; i < MAX_PEDS; i++) {
+        Ped& e = g_peds[i];
+        if (e.active && !e.dead && e.group == group) ped_damage(i, 1000.0f, V3(0, 0, -1), -1, false);
+    }
+}
+
+static void test_mission_auto(int id, float dt) {
+    static int lastStep = -1;
+    static float stepT = 0;
+    Player& p = G.player;
+    p.invuln = 1.0f;
+    if (g_testT < 0.05f || (g_m.state == MS_NONE && g_testT < 1.0f)) {
+        if (g_m.state == MS_NONE) {
+            G.save.storyStep = id;
+            G.hero = MISSIONS[id].hero;
+            p.ch.look = hero_look(G.hero);
+            p.ch.pos = mission_start_pos(id);
+            start_mission(id);
+        }
+        return;
+    }
+    if (g_m.buddy >= 0 && g_peds[g_m.buddy].active) g_peds[g_m.buddy].ch.health = 400;
+    if (cutscene_active()) { if (fmodf(g_testT, 1.0f) < dt * 1.5f) g_in.pressed[KEY_ENTER] = 1; return; }
+    if (g_m.step != lastStep) { lastStep = g_m.step; stepT = 0; }
+    stepT += dt;
+    if (stepT < 0.6f) return;   // let each step settle first
+    bool once = stepT < 0.6f + dt * 1.5f;
+    switch (id) {
+        case 2:   // High Altitude
+            if (g_m.step == 2 && p.vehicle != g_m.veh[0] && g_m.veh[0] >= 0) player_enter_vehicle(g_m.veh[0]);
+            if (g_m.step == 3 && once) {
+                v3 lz = SP.observatory + V3(20, 0, 25);
+                lz.y = terrain_height(lz.x, lz.z);
+                place_vehicle(g_m.veh[0], lz, 0);
+            }
+            if (g_m.step == 4 && once) {
+                g_wanted.stars = 0;
+                v3 pad = SP.garage + V3(25, 0, 22);
+                pad.y = world_ground(pad + V3(0, 30, 0), 30.0f);
+                place_vehicle(g_m.veh[0], pad, 0);
+            }
+            if (g_m.step == 4) g_wanted.stars = 0;
+            break;
+        case 3:   // Paper Trail
+            if (g_m.step == 2 && once && g_m.veh[1] >= 0) vehicle_damage(g_veh[g_m.veh[1]], 750.0f);
+            if (g_m.step == 3) {
+                if (p.vehicle >= 0) player_exit_vehicle(true);
+                p.ch.pos = g_m.goal + V3(0, 0.2f, 0);
+                p.ch.state = CS_WALK;
+            }
+            if (g_m.step == 4) g_wanted.stars = 0;
+            break;
+        case 4:   // Boat Party
+            if (g_m.step == 2 && p.vehicle != g_m.veh[0] && g_m.veh[0] >= 0) player_enter_vehicle(g_m.veh[0]);
+            if (g_m.step == 3 && once) place_vehicle(g_m.veh[0], V3(SP.yacht.x, -0.3f, SP.yacht.z), 0);
+            if (g_m.step == 4 && once) { for (int k = 1; k <= 2; k++) if (g_m.veh[k] >= 0 && g_veh[g_m.veh[k]].active) vehicle_explode(g_veh[g_m.veh[k]]); }
+            if (g_m.step == 5 && once) place_vehicle(g_m.veh[0], V3(SP.dock.x, -0.3f, SP.dock.z), 0);
+            break;
+        case 5:   // Demolition Day
+            if (g_m.step == 2 && once) { for (int k = 0; k < 3; k++) if (g_m.veh[k] >= 0 && g_veh[g_m.veh[k]].active) { g_veh[g_m.veh[k]].playerHitT = G.time + 0.01f; vehicle_explode(g_veh[g_m.veh[k]]); } }
+            if (g_m.step == 3) g_wanted.stars = 0;
+            break;
+        case 6:   // Night Shift
+            if (g_m.step == 2 && once) { p.ch.pos = SP.warehouse + V3(0, 0.2f, 30); }
+            if (g_m.step == 2 && stepT > 2.0f) kill_group(4);
+            if (g_m.step == 3 && g_m.counter == 1 && stepT > 5.0f) kill_group(5);
+            break;
+        case 7: {   // Skydive
+            v3 roof = SP.observatory + V3(-25, 0, -10);
+            roof.y = terrain_height(roof.x, roof.z) + 16.0f;
+            if (g_m.step == 2 && p.vehicle != g_m.veh[0] && g_m.veh[0] >= 0) player_enter_vehicle(g_m.veh[0]);
+            if (g_m.step == 3 && once) {
+                if (p.vehicle >= 0) player_exit_vehicle(true);
+                p.ch.pos = roof + V3(0, 45, 0);
+                p.ch.vel = V3(0, -8, 0);
+                p.ch.state = CS_PARACHUTE;
+                p.ch.stateTime = 0;
+            }
+            if (g_m.step == 4 && g_m.counter == 1 && stepT > 3.0f) p.ch.pos = ground_at(SP.observatory.x + 360, SP.observatory.z);
+        } break;
+        case 8:   // Last Resort
+            if (g_m.step == 2 && once) p.ch.pos = SP.towerBase + V3(0, 0.2f, 25);
+            if (g_m.step == 2 && stepT > 2.0f) kill_group(7);
+            if (g_m.step == 3 && p.vehicle != g_m.veh[2] && g_m.veh[2] >= 0) player_enter_vehicle(g_m.veh[2]);
+            if (g_m.step == 4 && once && g_m.veh[1] >= 0) { g_veh[g_m.veh[1]].playerHitT = G.time + 0.01f; vehicle_explode(g_veh[g_m.veh[1]]); }
+            break;
+    }
+}
 static double g_lastSimMs;
 static int g_simFrames;
 static void test_scenario(float dt) {
@@ -761,6 +868,8 @@ static void test_scenario(float dt) {
         }
     } else if (!strcmp(t, "stats") || !strcmp(t, "story")) {
         if (g_testT < 0.05f) { pause_open(!strcmp(t, "stats") ? TAB_STATS : TAB_STORY); G.st->gangKills = 7; G.st->taxiFares = 3; G.st->civKills = 2; }
+    } else if (t[0] == 'm' && t[1] >= '3' && t[1] <= '9' && t[2] == 0) {
+        test_mission_auto(t[1] - '1', dt);
     } else if (!strcmp(t, "mission1")) {
         // "Wheels": start, skip the scene, take the car, lose the cops, deliver it
         static int st = 0;
@@ -1295,7 +1404,7 @@ int game_main(int argc, char** argv) {
                 }
                 if (!strcmp(g_opt.test, "gps")) log_msg("  gps active=%d n=%d len=%.0f first=(%.0f %.0f) last=(%.0f %.0f)", (int)g_gps.active, g_gps.n, g_gps.length,
                     g_gps.n ? g_gps.pts[0].x : 0.0f, g_gps.n ? g_gps.pts[0].z : 0.0f, g_gps.n ? g_gps.pts[g_gps.n - 1].x : 0.0f, g_gps.n ? g_gps.pts[g_gps.n - 1].z : 0.0f);
-                if (!strcmp(g_opt.test, "mission2") || !strcmp(g_opt.test, "mission1"))
+                if (!strcmp(g_opt.test, "mission2") || !strcmp(g_opt.test, "mission1") || (g_opt.test[0] == 'm' && g_opt.test[1] >= '3' && g_opt.test[1] <= '9' && !g_opt.test[2]))
                     log_msg("  mission state=%d step=%d obj='%s' alive=%d money=%d storyStep=%d line=%d cut=%d", g_m.state, g_m.step, g_m.objective, group_alive(1), G.money, G.save.storyStep, g_lineCount, (int)cutscene_active());
                 if (!strcmp(g_opt.test, "combat")) {
                     int alive = group_alive(1), buddy = -1;
