@@ -976,10 +976,12 @@ static const char* FXAA_FS = R"GLSL(
 in vec2 vUV;
 uniform sampler2D uTex0;
 uniform vec2 uTexel;
+uniform float uFxaaOn;
 out vec4 oColor;
 void main() {
     vec2 t = uTexel;
     vec3 rgbM = texture(uTex0, vUV).rgb;
+    if (uFxaaOn < 0.5) { oColor = vec4(rgbM, 1.0); return; }
     float lM = texture(uTex0, vUV).a;
     float lNW = texture(uTex0, vUV + vec2(-1.0, -1.0) * t).a;
     float lNE = texture(uTex0, vUV + vec2(1.0, -1.0) * t).a;

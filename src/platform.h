@@ -68,6 +68,18 @@ void plat_fatal(const char* msg);    // show message and exit
 const char* plat_data_dir();         // writable dir for saves/logs (with trailing slash)
 void plat_set_title(const char* title);
 
+// background work + self-update support
+typedef void (*ThreadFn)(void* arg);
+bool plat_thread(ThreadFn fn, void* arg);
+// blocking HTTPS download of url into path; bytesDone is updated while it runs
+bool plat_download(const char* url, const char* path, volatile long long* bytesDone);
+bool plat_exe_path(char* out, int n);
+// replace the running executable with newFile (old copy kept as exe.old)
+bool plat_install_update(const char* newFile);
+// start the (new) executable again and quit this process
+void plat_restart(int argc, char** argv);
+void plat_delete_file(const char* path);
+
 // helpers implemented once (common)
 static inline void input_begin_frame(Input* in) {
     memset(in->pressed, 0, sizeof(in->pressed));

@@ -59,8 +59,20 @@ static void player_respawn(bool arrested) {
     Look look = p.ch.look;
     player_spawn(spot, yaw);
     p.ch.look = look;
-    if (arrested) { add_money(-300); p.ammo = 0; }
-    else add_money(-200);
+    if (arrested) {
+        add_money(-300);
+        // the police keep your guns
+        player_weapons_reset();
+        msg_sub("The police confiscated your weapons.", 4.0f);
+        G.st->arrests++;
+    } else {
+        add_money(-200);
+        // keep the guns, lose some ammo
+        for (int w = 0; w < WP_COUNT; w++) p.ammo[w] = p.ammo[w] * 2 / 3;
+        G.st->deaths++;
+    }
+    p.ch.armor = 0;
+    p.ch.weapon = p.weapon;
     g_wanted.stars = 0;
     g_rs.race = -1;
     G.timeScale = 1.0f;
@@ -118,7 +130,7 @@ static void game_update(float dtReal) {
             G.stationTimer = 3.0f;
         }
         if (padp(PAD_RIGHT) && p.vehicle >= 0) { G.station = (G.station + 1) % 4; G.stationTimer = 3.0f; }
-        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0 && strcmp(g_opt.test, "para") != 0 && strcmp(g_opt.test, "swim") != 0;
+        bool directTest = g_opt.test && strcmp(g_opt.test, "walk") != 0 && strcmp(g_opt.test, "para") != 0 && strcmp(g_opt.test, "swim") != 0 && strcmp(g_opt.test, "lineup") != 0;
         if (p.vehicle >= 0 && !directTest) player_vehicle_controls(dt);
         player_weapons(dt);
     }
@@ -160,7 +172,12 @@ static void game_update(float dtReal) {
     v3 cf = norm(G.cam.target - G.cam.pos);
     g_camFwdFlat = cf;
     population_update(dt, pp);
+    cops_dismount(dt);
     peds_update(dt, pp);
+    cops_arrest_check(dt);
+    reports_update(dt);
+    armed_cleanup(pp);
+    pickups_update(dt, pp);
     wanted_update(dt);
     weather_update(dt);
     particles_update(dt);
@@ -190,7 +207,20 @@ static void game_update(float dtReal) {
         }
     }
     G.autosaveTimer += dtReal;
-    if (G.autosaveTimer > 60.0f) { G.autosaveTimer = 0; game_save(); }
+    if (G.autosaveTimer > 60.0f) { G.autosaveTimer = 0; if (G.settings.autosave) game_save(); }
+    G.st->playTime += dtReal;
+    {
+        static const float daySpeeds[3] = {1.0f / 60.0f, 1.0f / 120.0f, 1.0f / 240.0f};
+        G.daySpeed = daySpeeds[clampi(G.settings.dayLength, 0, 2)];
+    }
+    // distance stats
+    {
+        float sp = p.vehicle >= 0 ? len(g_veh[p.vehicle].rb.vel) : len_xz(p.ch.vel);
+        if (p.vehicle >= 0) {
+            int cls = vdef(&g_veh[p.vehicle]).cls;
+            if (cls == VC_HELI || cls == VC_PLANE) G.st->distFlown += sp * dt; else G.st->distDriven += sp * dt;
+        } else G.st->distWalked += sp * dt;
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -270,6 +300,7 @@ static void submit_world_dynamic(v3 camPos, float t) {
         }
     }
     ambient_life_render(camPos, t);
+    pickups_render(camPos, t);
     props_update_and_render(1.0f / 60.0f, camPos);
     collectibles_update(G.player.vehicle >= 0 ? g_veh[G.player.vehicle].rb.pos : G.player.ch.pos, t);
     particles_render(camPos);
@@ -300,7 +331,10 @@ static void game_render(float dtReal) {
     rp.underwater = cam.pos.y < ws - 0.15f && terrain_height(cam.pos.x, cam.pos.z) < ws ? 1.0f : 0.0f;
     rp.damageFlash = G.damageFlash * 0.3f;
     float speed = G.player.vehicle >= 0 ? len(g_veh[G.player.vehicle].rb.vel) : 0;
-    rp.speedFx = clampf((speed - 45.0f) / 60.0f, 0.0f, 0.6f);
+    rp.speedFx = G.settings.speedFx ? clampf((speed - 45.0f) / 60.0f, 0.0f, 0.6f) : 0.0f;
+    rp.bloom = G.settings.bloom;
+    rp.grain = G.settings.filmGrain ? 0.006f : 0.0f;
+    rp.fxaa = G.settings.fxaa;
     // in-cloud fog
     float cloudBase = 1500.0f, cloudTop = 2150.0f;
     float incloud = 0;
@@ -313,7 +347,7 @@ static void game_render(float dtReal) {
     sky_update(G.hours, cam.pos.y, rp.cloudDark * 0.8f + G.weather.rain * 0.2f, 4, 0.6f);
     sky_upload();
     // storms stay moody instead of being brightened back up by the auto exposure
-    update_exposure(dtReal, 1.0f - 0.35f * rp.cloudDark - 0.15f * G.weather.rain);
+    update_exposure(dtReal, (1.0f - 0.35f * rp.cloudDark - 0.15f * G.weather.rain) * G.settings.brightness);
     dyn_clear();
     submit_world_dynamic(cam.pos, G.time);
     render_scene(rp);
@@ -322,12 +356,11 @@ static void game_render(float dtReal) {
 static void render_ui() {
     ui_begin();
     switch (G.mode) {
-        case GM_TITLE: title_draw(); break;
+        case GM_TITLE: title_screen_draw(); break;
         case GM_PLAY: hud_draw(); break;
-        case GM_PAUSE: hud_draw(); pause_draw(); break;
+        case GM_PAUSE: pause_menu_draw(); break;
         case GM_MAP: map_screen_draw(); break;
         case GM_PHONE: hud_draw(); phone_draw(); break;
-        case GM_HELP: help_draw(); break;
         case GM_WASTED: wasted_draw(); break;
     }
     ui_end();
@@ -351,72 +384,17 @@ static bool menus_input() {
     // returns false when the game should quit
     switch (G.mode) {
         case GM_TITLE:
-            if (keyp(KEY_ENTER) || keyp(KEY_SPACE) || padp(PAD_A) || padp(PAD_START) || g_in.mpressed[0]) {
-                G.mode = GM_PLAY;
-                plat_capture_mouse(true);
-                msg_big("ISLA BRAVA", 3.0f, rgba8(255, 90, 200, 255));
-                msg_sub("Press F1 for controls. Steal a car, hit the beach, fly a jet.", 7.0f);
-                audio_play_2d(SND_JINGLE, 0.6f);
-            }
-            if (keyp(KEY_ESCAPE)) return false;
+            if (!title_screen_input()) return false;
             break;
         case GM_PLAY:
-            if (keyp(KEY_ESCAPE) || padp(PAD_START)) { G.mode = GM_PAUSE; G.menuSel = 0; plat_capture_mouse(false); }
+            if (keyp(KEY_ESCAPE) || padp(PAD_START)) pause_open(TAB_MAP);
             else if (keyp(KEY_M) || padp(PAD_BACK)) { G.mode = GM_MAP; G.mapZoom = 1; G.mapCenter = V2(0, 0); plat_capture_mouse(false); }
-            else if (keyp(KEY_TAB) || padp(PAD_UP)) { G.mode = GM_PHONE; G.menuSel = 0; plat_capture_mouse(false); }
-            else if (keyp(KEY_F1)) { G.mode = GM_HELP; plat_capture_mouse(false); }
+            else if (keyp(KEY_P) || padp(PAD_UP)) { G.mode = GM_PHONE; G.menuSel = 0; plat_capture_mouse(false); }
+            else if (keyp(KEY_F1)) { pause_open(TAB_SETTINGS); g_menu.cat = CAT_KEYS; }
             break;
-        case GM_PAUSE: {
-            int n = ARRAY_COUNT(PAUSE_ITEMS);
-            {
-                float sc = g_in.height / 1080.0f;
-                int hover = (int)floorf((g_in.my - (230 * sc - 34 * sc)) / (48 * sc));
-                bool inside = fabsf(g_in.mx - g_in.width * 0.5f) < 260 * sc && hover >= 0 && hover < n;
-                static int lastMx = -1, lastMy = -1;
-                if (inside && (g_in.mx != lastMx || g_in.my != lastMy)) G.menuSel = hover;
-                lastMx = g_in.mx; lastMy = g_in.my;
-                if (inside && g_in.mpressed[0]) g_in.pressed[KEY_ENTER] = 1;
-            }
-            if (menu_up()) { G.menuSel = (G.menuSel + n - 1) % n; audio_play_2d(SND_BLIP, 0.4f); }
-            if (menu_down()) { G.menuSel = (G.menuSel + 1) % n; audio_play_2d(SND_BLIP, 0.4f); }
-            int dir = menu_right() ? 1 : (menu_left() ? -1 : 0);
-            Settings& s = G.settings;
-            bool ok = menu_ok();
-            if (dir || ok) {
-                int d = dir ? dir : 1;
-                switch (G.menuSel) {
-                    case 4: s.mouseSens = clampf(s.mouseSens + 0.1f * d, 0.2f, 3.0f); break;
-                    case 5: s.invertY = !s.invertY; break;
-                    case 6: s.fov = clampf(s.fov + 5 * d, 55, 100); break;
-                    case 7: s.volume = clampf(s.volume + 0.1f * d, 0, 1); break;
-                    case 8: s.music = clampf(s.music + 0.1f * d, 0, 1); break;
-                    case 9: s.shadows = !s.shadows; break;
-                    case 10:
-                        // cycle: Auto -> 100% -> 90% ... -> 50% -> Auto
-                        if (s.autoRes) { s.autoRes = false; s.resScale = d > 0 ? 1.0f : 0.5f; }
-                        else {
-                            float ns = s.resScale - 0.1f * d;
-                            if (ns > 1.001f || ns < 0.499f) s.autoRes = true;
-                            else s.resScale = clampf(ns, 0.5f, 1.0f);
-                        }
-                        break;
-                    case 11: s.vsync = !s.vsync; apply_settings(); break;
-                    case 12: plat_set_fullscreen(!plat_is_fullscreen()); break;
-                    default: break;
-                }
-            }
-            if (ok) {
-                switch (G.menuSel) {
-                    case 0: G.mode = GM_PLAY; plat_capture_mouse(true); break;
-                    case 1: G.mode = GM_MAP; G.mapZoom = 1; G.mapCenter = V2(0, 0); break;
-                    case 2: G.mode = GM_PHONE; G.menuSel = 0; break;
-                    case 3: G.mode = GM_HELP; break;
-                    case 13: game_save(); return false;
-                    default: break;
-                }
-            }
-            if (menu_back()) { G.mode = GM_PLAY; plat_capture_mouse(true); }
-        } break;
+        case GM_PAUSE:
+            if (!pause_menu_input()) return false;
+            break;
         case GM_MAP:
             map_screen_input();
             if (keyp(KEY_M) || menu_back()) { G.mode = GM_PLAY; plat_capture_mouse(true); }
@@ -443,15 +421,12 @@ static bool menus_input() {
                 audio_play_2d(SND_BLIP, 0.5f);
                 if (sel != PHONE_COUNT - 1) phone_action(sel);
             }
-            if (keyp(KEY_TAB) || menu_back()) { G.mode = GM_PLAY; plat_capture_mouse(true); }
-            break;
-        case GM_HELP:
-            if (keyp(KEY_F1) || menu_back() || menu_ok()) { G.mode = GM_PLAY; plat_capture_mouse(true); }
+            if (keyp(KEY_P) || menu_back()) { G.mode = GM_PLAY; plat_capture_mouse(true); }
             break;
         default: break;
     }
     if (keyp(KEY_F11)) plat_set_fullscreen(!plat_is_fullscreen());
-    if (keyp(KEY_F3)) G.showFps = !G.showFps;
+    if (keyp(KEY_F3)) G.settings.showFps = !G.settings.showFps;
     return true;
 }
 
@@ -522,10 +497,81 @@ static void test_scenario(float dt) {
         else if (stage == 0) { int vi = spawn_in_front(VT_SEDAN, 4.0f); (void)vi; stage = 1; }
         else if (stage == 1 && g_testT > 17) { g_in.pressed[KEY_F] = 1; stage = 2; }
         else if (stage == 2 && g_testT > 18) { g_in.down[KEY_W] = 1; if (g_testT > 21) { g_in.pressed[KEY_F] = 1; stage = 3; } }
+    } else if (!strcmp(t, "combat")) {
+        // shootout on the beach: four gang members vs the player and the partner
+        static bool spawned = false;
+        if (!spawned) {
+            spawned = true;
+            p.ch.pos = ground_at(1435, 300);
+            p.ch.yaw = 0;
+            G.cam.yaw = 0;
+            give_weapon(WP_RIFLE, 150);
+            give_weapon(WP_SHOTGUN, 24);
+            give_weapon(WP_GRENADE, 4);
+            select_weapon(WP_RIFLE);
+            p.ch.armor = 100;
+            for (int i = 0; i < 4; i++) {
+                v3 sp = p.ch.pos + V3(-6.0f + i * 4.0f, 0, -28.0f - (i % 2) * 5.0f);
+                spawn_armed_ped(sp, PI, FAC_GANG, i == 0 ? WP_SHOTGUN : (i == 1 ? WP_SMG : WP_PISTOL), PED_GUARD, 1);
+            }
+            int b = spawn_armed_ped(p.ch.pos + V3(2.5f, 0, 1.5f), 0, FAC_BUDDY, WP_RIFLE, PED_FOLLOW, 0);
+            if (b >= 0) { g_peds[b].ch.look = hero_default_look(1 - G.hero); g_peds[b].keep = true; g_peds[b].accuracy = 0.75f; g_peds[b].ch.health = 300; }
+        }
+        // aim at the closest living enemy and shoot in bursts
+        float best = 1e9f;
+        v3 tgt = V3(0, 0, 0);
+        for (int i = 0; i < MAX_PEDS; i++) {
+            Ped& e = g_peds[i];
+            if (!e.active || e.dead || e.group != 1) continue;
+            float d = dist(e.ch.pos, p.ch.pos);
+            if (d < best) { best = d; tgt = e.ch.pos + V3(0, 1.2f, 0); }
+        }
+        g_in.mdown[0] = g_in.mdown[1] = 0;
+        if (best < 1e8f && g_testT > 1.0f) {
+            v3 to = tgt - G.cam.pos;
+            G.cam.yaw = atan2f(-to.x, -to.z);
+            G.cam.pitch = atan2f(to.y, len_xz(to));
+            g_in.mdown[1] = 1;
+            g_in.mdown[0] = fmodf(g_testT, 1.2f) < 0.6f;
+        }
+        if (getenv("NP_WHEEL") && g_testT > 2.5f) { g_in.down[KEY_TAB] = 1; g_in.mdx = 30; g_in.mdy = 10; }
+        if (g_testT > 7.0f && g_testT < 7.05f) { select_weapon(WP_GRENADE); }
+        if (g_testT > 7.3f && g_testT < 7.35f) { g_in.mpressed[0] = 1; }
+        if (g_testT > 8.0f && g_testT < 8.05f) select_weapon(WP_RIFLE);
+    } else if (!strcmp(t, "lineup")) {
+        // character lineup for checking the human renderer
+        static int lineup[8];
+        static bool made = false;
+        if (!made) {
+            made = true;
+            p.ch.pos = V3(1380, 0, 260);
+            p.ch.pos.y = world_ground(p.ch.pos + V3(0, 50, 0), 50);
+            p.ch.yaw = 0;
+            p.ch.weapon = WP_RIFLE;
+            Rng r = rng_make(7);
+            for (int i = 0; i < 8; i++) {
+                int pi = ped_alloc();
+                lineup[i] = pi;
+                if (pi < 0) continue;
+                Ped& pd = g_peds[pi];
+                v3 pos = p.ch.pos + V3(-6.0f + i * 1.5f, 0, -4.0f);
+                pos.y = world_ground(pos + V3(0, 5, 0), 5);
+                Look lk = i == 0 ? hero_default_look(0) : i == 1 ? hero_default_look(1) : random_look(&r);
+                character_init(pd.ch, pos, 0, lk);
+                pd.keep = true;
+                pd.mode = PED_IDLE;
+                pd.timer = 1000;
+                static const int wps[8] = {WP_PISTOL, WP_SMG, WP_FIST, WP_SHOTGUN, WP_BAT, WP_RPG, WP_SNIPER, WP_GRENADE};
+                pd.ch.weapon = wps[i];
+                pd.ch.aim = (i % 2) ? 1.0f : 0.0f;
+                if (i == 7) pd.ch.armor = 50;
+            }
+        }
+        for (int i = 0; i < 8; i++) if (lineup[i] >= 0) { Ped& pd = g_peds[lineup[i]]; pd.ch.aim = (i % 2) ? 1.0f : 0.0f; pd.ch.vel = V3(0, 0, 0); pd.mode = PED_IDLE; pd.timer = 1000; }
     } else if (!strcmp(t, "title")) {
         G.mode = GM_TITLE;
     } else if (!strcmp(t, "pause")) {
-        if (g_testT < 0.05f) { G.mode = GM_PAUSE; G.menuSel = 4; }
+        if (g_testT < 0.05f) { pause_open(TAB_SETTINGS); g_menu.cat = getenv("NP_CAT") ? atoi(getenv("NP_CAT")) : CAT_GRAPHICS; g_menu.focus = 1; g_menu.item = 1; }
     } else if (!strcmp(t, "map")) {
         if (g_testT < 0.05f) { G.mode = GM_MAP; G.mapZoom = 1; G.mapCenter = V2(0, 0); G.hasWaypoint = true; G.waypoint = V3(500, 0, 300); }
     } else if (!strcmp(t, "phone")) {
@@ -635,6 +681,15 @@ static void test_camera_override() {
         G.cam.fov = 65;
         return;
     }
+    if (!strcmp(g_opt.test, "lineup")) {
+        v3 c = G.player.ch.pos + V3(-0.75f, 1.2f, -4.0f);
+        G.cam.pos = c + V3(0, 0.2f, -4.2f);
+        if (getenv("NP_CLOSE")) { c = G.player.ch.pos + V3(-1.5f, 1.55f, -4.0f); G.cam.pos = c + V3(-1.0f, 0.1f, -1.6f); G.cam.target = c; G.cam.fov = 50; return; }
+        if (getenv("NP_TOPDOWN")) { G.cam.pos = c + V3(0.01f, 7.0f, 0.0f); }
+        G.cam.target = c;
+        G.cam.fov = 55;
+        return;
+    }
     if (!strcmp(g_opt.test, "traffic")) {
         G.cam.pos = V3(512, 70, -80);
         G.cam.target = V3(512, 0, -128);
@@ -692,13 +747,19 @@ static void log_test_state() {
 //  Main
 // ---------------------------------------------------------------------
 int game_main(int argc, char** argv) {
+    g_argc = argc;
+    g_argv = argv;
     parse_options(argc, argv, &g_opt);
     char logPath[1200];
     snprintf(logPath, sizeof(logPath), "%slog.txt", plat_data_dir());
     g_logFile = fopen(logPath, "w");
-    log_msg("NEON PALMS starting");
+    log_msg("NEON PALMS starting (version %s, build %d)", NP_VERSION_NAME, NP_BUILD);
     memset(&G, 0, sizeof(G));
+    G.testMode = g_opt.test != 0 || g_opt.shot != 0;
     game_load();
+    settings_table_build();
+    updater_cleanup();
+    if (G.settings.autoUpdate && !G.testMode && !getenv("NEONPALMS_NO_UPDATE")) updater_start(false);
     if (g_opt.hours >= 0) G.hours = g_opt.hours;
     bool fullscreen = g_opt.fullscreen || G.settings.fullscreen;
     plat_init("NEON PALMS", g_opt.width, g_opt.height, fullscreen);
@@ -715,11 +776,14 @@ int game_main(int argc, char** argv) {
     world_generate(1337);
     meshes_init();
     build_vehicle_meshes();
+    weapon_defs_init();
+    build_extra_meshes();
     renderer_init();
     sky_init();
     world_gfx_init();
     ui_init();
     collectibles_init();
+    pickups_init();
     races_init();
     if (!g_opt.noAudio) audio_init();
     G.daySpeed = 1.0f / 60.0f;   // one game hour per real minute
@@ -738,7 +802,26 @@ int game_main(int argc, char** argv) {
     if (g_opt.cloud >= 0) { G.weather.cloud = G.weather.cloudTarget = g_opt.cloud; }
     g_wanted.heli = -1;
     for (int i = 0; i < 512; i++) g_spawnVeh[i] = 0;
+    G.st = &G.save.stats;
+    G.hero = clampi(G.save.hero, 0, NUM_HEROES - 1);
     player_spawn(W.playerStart, W.playerStartYaw);
+    {
+        // weapons from the save (first start: a pistol)
+        Player& p = G.player;
+        player_weapons_reset();
+        if (G.save.weaponsOwned == 0) give_weapon(WP_PISTOL, 45);
+        else {
+            p.owned = G.save.weaponsOwned;
+            for (int w = 0; w < WP_COUNT; w++) {
+                int total = G.save.ammo[w];
+                p.clip[w] = mini(total, WDEF[w].clip);
+                p.ammo[w] = total - p.clip[w];
+            }
+            p.weapon = WP_FIST;
+            for (int w = WP_COUNT - 1; w > 0; w--) if (has_weapon(w) && w >= WP_PISTOL && w <= WP_RIFLE) { p.weapon = w; break; }
+        }
+        p.ch.weapon = p.weapon;
+    }
     G.lastDistrict = -1;
     G.mode = (g_opt.shot || g_opt.test) ? GM_PLAY : GM_TITLE;
     G.cam.fov = G.settings.fov;
@@ -826,6 +909,13 @@ int game_main(int argc, char** argv) {
                 g_simFrames = 0;
                 if (!strcmp(g_opt.test, "traffic")) log_traffic();
                 if (!strcmp(g_opt.test, "stunt")) log_msg("  stunt active=%d air=%.2f money=%d timescale=%.2f", g_stunt.active, g_stunt.air, G.money, G.timeScale);
+                if (!strcmp(g_opt.test, "combat")) {
+                    int alive = group_alive(1), buddy = -1;
+                    for (int i = 0; i < MAX_PEDS; i++) if (g_peds[i].active && g_peds[i].faction == FAC_BUDDY) buddy = i;
+                    log_msg("  combat enemies=%d hp=%.0f armor=%.0f w=%d clip=%d ammo=%d kills=%d shots=%d buddyHp=%.0f wanted=%d reload=%.2f cd=%.2f aim=%d state=%d mode=%d", alive, G.player.ch.health, G.player.ch.armor,
+                            G.player.weapon, G.player.clip[G.player.weapon], G.player.ammo[G.player.weapon], G.st->gangKills, G.st->shotsFired, buddy >= 0 ? g_peds[buddy].ch.health : -1.0f, g_wanted.stars,
+                            G.player.reloadT, G.player.shootCd, (int)G.player.aiming, G.player.ch.state, G.mode);
+                }
                 if (!strcmp(g_opt.test, "taxi")) log_msg("  taxi active=%d stage=%d fares=%d earned=%d money=%d timer=%.0f", g_taxi.active, g_taxi.stage, g_taxi.fares, g_taxi.earned, G.money, g_taxi.timer);
                 if (!strcmp(g_opt.test, "wanted")) {
                     for (int i = 0; i < MAX_VEHICLES; i++) {
@@ -850,6 +940,13 @@ int game_main(int argc, char** argv) {
         plat_swap();
         GLenum err = glGetError();
         if (err && frame < 10) log_msg("GL error 0x%x (frame %d)", err, frame);
+        // optional frame rate cap (when VSync is off)
+        if (!G.settings.vsync && G.settings.fpsLimit > 0 && !G.testMode) {
+            static const float caps[5] = {0, 30, 60, 120, 144};
+            double target = 1.0 / caps[clampi(G.settings.fpsLimit, 1, 4)];
+            double spent = plat_time() - now;
+            if (spent < target - 0.002) plat_sleep_ms((int)((target - spent) * 1000.0) - 1);
+        }
     }
     game_save();
     plat_shutdown();

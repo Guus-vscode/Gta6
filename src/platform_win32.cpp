@@ -533,7 +533,126 @@ void plat_shutdown() {
     timeEndPeriod(1);
 }
 
+// ---------------------------------------------------------------------
+//  Threads, downloads (WinINet, loaded at runtime) and self-update
+// ---------------------------------------------------------------------
+struct ThreadStart { ThreadFn fn; void* arg; };
+static DWORD WINAPI plat_thread_entry(LPVOID p) {
+    ThreadStart ts = *(ThreadStart*)p;
+    free(p);
+    ts.fn(ts.arg);
+    return 0;
+}
+bool plat_thread(ThreadFn fn, void* arg) {
+    ThreadStart* ts = (ThreadStart*)malloc(sizeof(ThreadStart));
+    ts->fn = fn;
+    ts->arg = arg;
+    HANDLE h = CreateThread(0, 0, plat_thread_entry, ts, 0, 0);
+    if (!h) { free(ts); return false; }
+    CloseHandle(h);
+    return true;
+}
+
+typedef void* HINET;
+typedef HINET (WINAPI* PFN_InternetOpenA)(LPCSTR, DWORD, LPCSTR, LPCSTR, DWORD);
+typedef HINET (WINAPI* PFN_InternetOpenUrlA)(HINET, LPCSTR, LPCSTR, DWORD, DWORD, DWORD_PTR);
+typedef BOOL (WINAPI* PFN_InternetReadFile)(HINET, LPVOID, DWORD, LPDWORD);
+typedef BOOL (WINAPI* PFN_InternetCloseHandle)(HINET);
+typedef BOOL (WINAPI* PFN_HttpQueryInfoA)(HINET, DWORD, LPVOID, LPDWORD, LPDWORD);
+
+bool plat_download(const char* url, const char* path, volatile long long* bytesDone) {
+    static HMODULE wi = 0;
+    if (!wi) wi = LoadLibraryA("wininet.dll");
+    if (!wi) return false;
+    PFN_InternetOpenA pOpen = (PFN_InternetOpenA)(void*)GetProcAddress(wi, "InternetOpenA");
+    PFN_InternetOpenUrlA pOpenUrl = (PFN_InternetOpenUrlA)(void*)GetProcAddress(wi, "InternetOpenUrlA");
+    PFN_InternetReadFile pRead = (PFN_InternetReadFile)(void*)GetProcAddress(wi, "InternetReadFile");
+    PFN_InternetCloseHandle pClose = (PFN_InternetCloseHandle)(void*)GetProcAddress(wi, "InternetCloseHandle");
+    PFN_HttpQueryInfoA pQuery = (PFN_HttpQueryInfoA)(void*)GetProcAddress(wi, "HttpQueryInfoA");
+    if (!pOpen || !pOpenUrl || !pRead || !pClose) return false;
+    HINET net = pOpen("NeonPalms-Updater", 0 /*PRECONFIG*/, 0, 0, 0);
+    if (!net) return false;
+    // RELOAD | NO_CACHE_WRITE | NO_UI | PRAGMA_NOCACHE
+    DWORD flags = 0x80000000u | 0x04000000u | 0x00000200u | 0x00000100u;
+    HINET req = pOpenUrl(net, url, 0, 0, flags, 0);
+    if (!req) { pClose(net); return false; }
+    if (pQuery) {
+        DWORD status = 0, sz = sizeof(status);
+        if (pQuery(req, 19 /*STATUS_CODE*/ | 0x20000000 /*FLAG_NUMBER*/, &status, &sz, 0) && status != 200) {
+            pClose(req); pClose(net);
+            return false;
+        }
+    }
+    FILE* f = fopen(path, "wb");
+    if (!f) { pClose(req); pClose(net); return false; }
+    char buf[16384];
+    bool ok = true;
+    long long total = 0;
+    for (;;) {
+        DWORD got = 0;
+        if (!pRead(req, buf, sizeof(buf), &got)) { ok = false; break; }
+        if (got == 0) break;
+        if (fwrite(buf, 1, got, f) != got) { ok = false; break; }
+        total += got;
+        if (bytesDone) *bytesDone = total;
+    }
+    fclose(f);
+    pClose(req);
+    pClose(net);
+    return ok && total > 0;
+}
+
+static char g_exePath[1024];
+bool plat_exe_path(char* out, int n) {
+    if (!g_exePath[0]) {
+        DWORD r = GetModuleFileNameA(0, g_exePath, (DWORD)sizeof(g_exePath));
+        if (r == 0 || r >= sizeof(g_exePath)) { g_exePath[0] = 0; return false; }
+    }
+    snprintf(out, n, "%s", g_exePath);
+    return true;
+}
+
+void plat_delete_file(const char* path) { DeleteFileA(path); }
+
+bool plat_install_update(const char* newFile) {
+    char exe[1024], old[1100];
+    if (!plat_exe_path(exe, sizeof(exe))) return false;
+    snprintf(old, sizeof(old), "%s.old", exe);
+    DeleteFileA(old);
+    // a running .exe can be renamed but not overwritten
+    if (!MoveFileExA(exe, old, MOVEFILE_REPLACE_EXISTING)) return false;
+    if (!MoveFileExA(newFile, exe, MOVEFILE_REPLACE_EXISTING)) {
+        MoveFileExA(old, exe, MOVEFILE_REPLACE_EXISTING);   // roll back
+        return false;
+    }
+    return true;
+}
+
+void plat_restart(int argc, char** argv) {
+    char exe[1024];
+    if (!plat_exe_path(exe, sizeof(exe))) return;
+    char cmd[2048];
+    snprintf(cmd, sizeof(cmd), "\"%s\"", exe);
+    for (int i = 1; i < argc && strlen(cmd) + strlen(argv[i]) + 4 < sizeof(cmd); i++) {
+        strcat(cmd, " ");
+        strcat(cmd, argv[i]);
+    }
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+    if (CreateProcessA(exe, cmd, 0, 0, FALSE, 0, 0, 0, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        plat_audio_stop();
+        ExitProcess(0);
+    }
+}
+
 int game_main(int argc, char** argv);
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    char tmp[1024];
+    plat_exe_path(tmp, sizeof(tmp));   // remember where we were started from
     return game_main(__argc, __argv);
 }

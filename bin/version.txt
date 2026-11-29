@@ -1,0 +1,6 @@
+build=3
+version=0.2
+windows_size=849920
+windows_sha256=48ac8606f3286cca9b59fd4470c5af08f905ea4d381d3d49ceef93b26e0760cc
+linux_size=743384
+linux_sha256=118be81295405f62dd8fcee54cd2a2237043809308d3ec4123ce94794632bd2c

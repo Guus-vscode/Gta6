@@ -1,6 +1,7 @@
 // =====================================================================
 //  NEON PALMS - people.cpp
-//  Procedural low-poly humans (instanced boxes), animation, the player
+//  Procedural low-poly humans (instanced rounded parts), clothing,
+//  weapons in hand, animation, the player
 //  character controller (walk/run/jump/swim/parachute/ragdoll) and
 //  pedestrian AI.
 // =====================================================================
@@ -9,11 +10,20 @@ enum CharState {
     CS_WALK, CS_AIR, CS_SWIM, CS_RAGDOLL, CS_PARACHUTE, CS_IN_VEHICLE, CS_DEAD, CS_SIT, CS_DANCE, CS_LIE
 };
 
+enum TopStyle { TOP_TEE, TOP_TANK, TOP_SHIRT, TOP_JACKET, TOP_HOODIE, TOP_FLORAL, TOP_SUIT, TOP_SWIM, TOP_COUNT };
+enum BottomStyle { BOT_PANTS, BOT_SHORTS, BOT_SKIRT, BOT_SWIM, BOT_COUNT };
+enum HatStyle { HAT_NONE, HAT_CAP, HAT_BEANIE, HAT_SUN, HAT_COWBOY, HAT_HELMET, HAT_COUNT };
+enum HairStyle { HAIR_SHORT, HAIR_LONG, HAIR_BALD, HAIR_BUZZ, HAIR_PONY, HAIR_BUN, HAIR_AFRO, HAIR_BOB, HAIR_COUNT };
+enum ShoeStyle { SHOE_SNEAKER, SHOE_BOOT, SHOE_SANDAL, SHOE_COUNT };
+
 struct Look {
     u32 skin, hair, shirt, pants, shoes;
     float height;    // scale
     float bulk;
-    int hairStyle;   // 0 short, 1 long, 2 bald, 3 cap
+    int hairStyle;
+    u8 female, top, bottom, hat, glasses, beard, shoeStyle, pad0;
+    u32 jacket;      // outer layer / pattern color
+    u32 hatCol;
 };
 
 struct Character {
@@ -33,6 +43,15 @@ struct Character {
     Look look;
     float aim;       // 0..1 aiming pose blend
     float lean;
+    // combat / presentation
+    int weapon;      // WeaponId shown in the hands
+    float aimPitch;  // radians, + = up
+    float attackT;   // melee / throw animation (counts down from 1)
+    float reloadT;   // reload animation (counts down from 1)
+    float recoil;    // recent shot kick (decays)
+    float armor;
+    bool riding;     // on a motorbike
+    float bikeLean;
 };
 
 static const u32 SKINS[] = {0xF1C27D, 0xE0AC69, 0xC68642, 0x8D5524, 0xFFDBAC, 0x6B4226, 0xD7A06A};
@@ -40,16 +59,40 @@ static const u32 HAIRS[] = {0x1A1110, 0x3B2414, 0x7A4A21, 0xC8A04F, 0x0D0D0D, 0x
 static const u32 SHIRTS[] = {0xE8E8E8, 0xD93A3A, 0x2E86DE, 0xF5B041, 0x58D68D, 0xAF7AC5, 0xF06292, 0x1ABC9C, 0x34495E, 0xFDFEFE, 0xFF8C42, 0x48C9B0};
 static const u32 PANTS[] = {0x2C3E50, 0x34495E, 0x5D4037, 0xD6C7A1, 0x1C1C1C, 0x3E6E9E, 0xEEEEEE, 0x7B6D5A};
 
-static Look random_look(Rng* r) {
+static Look look_base() {
     Look l;
+    memset(&l, 0, sizeof(l));
+    l.skin = 0xE0AC69; l.hair = 0x1A1110; l.shirt = 0xE8E8E8; l.pants = 0x2C3E50; l.shoes = 0x202020;
+    l.height = 1.0f; l.bulk = 1.0f;
+    l.jacket = 0x34495E; l.hatCol = 0x202020;
+    return l;
+}
+
+static Look random_look(Rng* r) {
+    Look l = look_base();
+    l.female = rng_chance(r, 0.48f) ? 1 : 0;
     l.skin = SKINS[rng_int(r, ARRAY_COUNT(SKINS))];
     l.hair = HAIRS[rng_int(r, ARRAY_COUNT(HAIRS))];
     l.shirt = SHIRTS[rng_int(r, ARRAY_COUNT(SHIRTS))];
     l.pants = PANTS[rng_int(r, ARRAY_COUNT(PANTS))];
     l.shoes = rng_chance(r, 0.5f) ? 0x202020 : 0xF0F0F0;
-    l.height = rng_range(r, 0.9f, 1.08f);
-    l.bulk = rng_range(r, 0.9f, 1.2f);
-    l.hairStyle = rng_int(r, 4);
+    l.height = l.female ? rng_range(r, 0.9f, 1.02f) : rng_range(r, 0.95f, 1.08f);
+    l.bulk = l.female ? rng_range(r, 0.88f, 1.05f) : rng_range(r, 0.92f, 1.22f);
+    static const u8 maleHair[] = {HAIR_SHORT, HAIR_SHORT, HAIR_BUZZ, HAIR_BALD, HAIR_AFRO, HAIR_LONG};
+    static const u8 femHair[] = {HAIR_LONG, HAIR_PONY, HAIR_BUN, HAIR_BOB, HAIR_AFRO, HAIR_LONG};
+    l.hairStyle = l.female ? femHair[rng_int(r, 6)] : maleHair[rng_int(r, 6)];
+    float tr = rng_f(r);
+    l.top = tr < 0.4f ? TOP_TEE : tr < 0.55f ? TOP_TANK : tr < 0.7f ? TOP_SHIRT : tr < 0.8f ? TOP_FLORAL : tr < 0.9f ? TOP_HOODIE : TOP_JACKET;
+    float br = rng_f(r);
+    l.bottom = br < 0.55f ? BOT_PANTS : (l.female && br < 0.75f) ? BOT_SKIRT : BOT_SHORTS;
+    l.jacket = PASTELS[rng_int(r, 10)];
+    if (l.top == TOP_JACKET || l.top == TOP_HOODIE) l.jacket = SHIRTS[rng_int(r, ARRAY_COUNT(SHIRTS))];
+    float hr = rng_f(r);
+    l.hat = hr < 0.12f ? HAT_CAP : hr < 0.16f ? HAT_SUN : hr < 0.19f ? HAT_BEANIE : HAT_NONE;
+    l.hatCol = SHIRTS[rng_int(r, ARRAY_COUNT(SHIRTS))];
+    l.glasses = rng_chance(r, 0.2f) ? (u8)(1 + rng_int(r, 2)) : 0;
+    l.beard = (!l.female && rng_chance(r, 0.25f)) ? 1 : 0;
+    l.shoeStyle = l.bottom == BOT_SHORTS && rng_chance(r, 0.4f) ? SHOE_SANDAL : SHOE_SNEAKER;
     return l;
 }
 
@@ -58,47 +101,99 @@ static Look random_look(Rng* r) {
 // ---------------------------------------------------------------------
 struct Bone { v3 p; quat q; };
 
+static inline v3 bone_pt(const Bone& b, v3 local) { return b.p + qrot(b.q, local); }
+
 static void add_part(const Bone& root, v3 localCenter, quat localRot, v3 size, u32 color, int mat = MAT_PLAIN) {
     v3 p = root.p + qrot(root.q, localCenter);
     quat q = root.q * localRot;
     dyn_add(MESH_BOX_CENTER, inst_make(p, q, size, V4(hex3(color), 1), V4((float)mat, 0, 0, 0)));
 }
 
-// limb from joint position j (in root space) with rotation r, length len
+// rounded box part (half extents he)
+static void add_rbox(const Bone& root, v3 c, quat q, v3 he, u32 color, int mat = MAT_CLOTH) {
+    dyn_add(MESH_RBOX, inst_make(bone_pt(root, c), root.q * q, he, V4(hex3(color), 1), V4((float)mat, 0, 0, 0)));
+}
+
+// capsule limb between two root-space points
+static void add_seg(const Bone& root, v3 a, v3 b, float r, u32 color, int mat = MAT_CLOTH) {
+    v3 d = b - a;
+    float L = len(d);
+    if (L < 1e-4f) return;
+    quat q = qfrom_to(V3(0, -1, 0), d / L);
+    dyn_add(MESH_LIMB, inst_make(bone_pt(root, a), root.q * q, V3(r, L, r), V4(hex3(color), 1), V4((float)mat, 0, 0, 0)));
+}
+
+static void add_sphere(const Bone& root, v3 c, v3 r, u32 color, int mat = MAT_PLAIN) {
+    dyn_add(MESH_SPHERE, inst_make(bone_pt(root, c), root.q, r, V4(hex3(color), 1), V4((float)mat, 0, 0, 0)));
+}
+
+// legacy helper kept for props that still use boxes
 static void add_limb(const Bone& root, v3 j, quat r, float len, float thick, u32 color, v3* endOut = 0) {
     v3 c = j + qrot(r, V3(0, -len * 0.5f, 0));
     add_part(root, c, r, V3(thick, len, thick), color);
     if (endOut) *endOut = j + qrot(r, V3(0, -len, 0));
 }
 
+// two-bone IK in root space: returns the elbow/knee position
+static v3 ik_two_bone(v3 a, v3 target, float l1, float l2, v3 hint) {
+    v3 d = target - a;
+    float dl = len(d);
+    float maxL = (l1 + l2) * 0.999f;
+    if (dl > maxL) { d = d * (maxL / dl); dl = maxL; }
+    if (dl < 1e-4f) return a + hint * l1;
+    v3 dn = d / dl;
+    float cosA = clampf((l1 * l1 + dl * dl - l2 * l2) / (2 * l1 * dl), -1, 1);
+    float sinA = sqrtf(maxf(0.0f, 1 - cosA * cosA));
+    v3 h = norm(hint - dn * dot(hint, dn));
+    if (len2(h) < 1e-6f) h = norm(cross(dn, V3(1, 0, 0)));
+    return a + dn * (cosA * l1) + h * (sinA * l1);
+}
+
+static inline u32 shade_col(u32 c, float k) {
+    v3 v = hex3(c) * k;
+    int r = (int)(saturate(v.x) * 255.0f), g = (int)(saturate(v.y) * 255.0f), b = (int)(saturate(v.z) * 255.0f);
+    return ((u32)r << 16) | ((u32)g << 8) | (u32)b;
+}
+
+static void draw_weapon(const Bone& root, int w, v3 grip, v3 fwd, v3 up) {
+    if (w <= WP_FIST || w >= WP_COUNT) return;
+    quat q = qlook(fwd, up);
+    dyn_add(MESH_WEAP0 + w, inst_make(bone_pt(root, grip), root.q * q, V3(1, 1, 1), V4(1, 1, 1, 1), V4(0, 0, 0, 0)));
+}
+
 static void character_render(const Character& c, float timeNow) {
-    if (c.state == CS_IN_VEHICLE) return;
+    if (c.state == CS_IN_VEHICLE && !c.riding) return;
     const Look& L = c.look;
     float s = L.height;
+    bool fem = L.female != 0;
+    float bw = L.bulk * (fem ? 0.9f : 1.0f);
     Bone root;
     root.p = c.pos;
     root.q = qyaw(c.yaw);
     float ph = c.animPhase;
     float spd = c.animSpeed;  // 0 idle .. 1 walk .. 2 run
-    float hipA = 0, kneeA = 0, hipB = 0, kneeB = 0, armA = 0, armB = 0, elbow = 0.15f;
-    float bob = 0, torsoPitch = 0;
-    float armSpread = 0.08f;
+    float hipA = 0, kneeA = 0, hipB = 0, kneeB = 0, armA = 0, armB = 0, elbowA = 0.15f, elbowB = 0.15f;
+    float bob = 0, torsoPitch = 0, torsoTwist = 0, torsoRoll = 0;
+    float armSpread = 0.1f;
     bool horizontal = false;
+    float headPitch = 0;
     if (c.state == CS_WALK || c.state == CS_AIR) {
         float amp = minf(spd, 1.0f) * 0.55f + maxf(spd - 1.0f, 0.0f) * 0.35f;
         hipA = sinf(ph) * amp;
         hipB = -hipA;
-        kneeA = maxf(0.0f, -sinf(ph + 0.9f)) * amp * 1.6f;
-        kneeB = maxf(0.0f, sinf(ph + 0.9f)) * amp * 1.6f;
+        kneeA = maxf(0.0f, -sinf(ph + 0.9f)) * amp * 1.6f + 0.05f;
+        kneeB = maxf(0.0f, sinf(ph + 0.9f)) * amp * 1.6f + 0.05f;
         armA = -sinf(ph) * amp * 0.9f;
         armB = -armA;
-        elbow = 0.2f + amp * 0.6f;
-        bob = fabsf(cosf(ph)) * amp * 0.06f;
-        torsoPitch = spd > 1.2f ? 0.18f : 0.03f * spd;
+        elbowA = elbowB = 0.2f + amp * 0.7f;
+        bob = fabsf(cosf(ph)) * amp * 0.06f - amp * 0.02f;
+        torsoPitch = spd > 1.2f ? 0.16f : 0.03f * spd;
+        torsoTwist = sinf(ph) * amp * 0.12f;
         if (spd < 0.05f) {
             float br = sinf(timeNow * 1.7f + c.yaw) * 0.02f;
             armA = br;
             armB = -br;
+            bob = sinf(timeNow * 1.7f + c.yaw) * 0.004f;
         }
         if (c.state == CS_AIR) {
             hipA = 0.5f; hipB = -0.2f; kneeA = 0.9f; kneeB = 0.5f; armA = -0.6f; armB = -0.8f; armSpread = 0.5f;
@@ -109,6 +204,8 @@ static void character_render(const Character& c, float timeNow) {
         hipB = -hipA;
         armA = ph;
         armB = ph + PI;
+        elbowA = elbowB = 0.3f;
+        headPitch = -0.9f;
     } else if (c.state == CS_PARACHUTE) {
         armA = -2.6f; armB = -2.6f; armSpread = 0.35f;
         hipA = 0.2f; hipB = 0.1f; kneeA = 0.3f; kneeB = 0.2f;
@@ -117,79 +214,340 @@ static void character_render(const Character& c, float timeNow) {
         armA = -2.2f + sinf(t) * 0.6f; armB = -2.2f + cosf(t) * 0.6f; armSpread = 0.4f;
         hipA = sinf(t * 0.5f) * 0.25f; hipB = -hipA;
         bob = fabsf(sinf(t)) * 0.08f;
+        torsoRoll = sinf(t * 0.5f) * 0.12f;
+        elbowA = elbowB = 0.6f;
     } else if (c.state == CS_SIT) {
         hipA = hipB = 1.5f; kneeA = kneeB = 1.5f;
         bob = -0.45f;
     }
+    if (c.riding) {
+        hipA = hipB = 1.15f; kneeA = kneeB = 1.6f;
+        armA = armB = -1.25f; elbowA = elbowB = 0.5f; armSpread = 0.18f;
+        torsoPitch = 0.45f;
+        bob = -0.15f;
+    }
     if (c.state == CS_RAGDOLL || c.state == CS_DEAD || c.state == CS_LIE) {
         // rotate the whole figure around the body center
         v3 center = c.pos + V3(0, 0.9f * s, 0);
-        quat tq = c.state == CS_RAGDOLL ? c.tumble : qyaw(c.yaw) * qaxis(V3(1, 0, 0), -PI * 0.5f);
+        bool hasTumble = fabsf(c.tumble.w) < 0.9999f || c.state == CS_RAGDOLL;
+        quat tq = hasTumble ? c.tumble : qyaw(c.yaw) * qaxis(V3(1, 0, 0), -PI * 0.5f);
         root.q = tq;
         root.p = center - qrot(tq, V3(0, 0.9f * s, 0));
-        if (c.state != CS_RAGDOLL) root.p.y = c.pos.y + 0.15f - 0.0f;
+        if (c.state != CS_RAGDOLL) root.p.y = c.pos.y + 0.15f;
         hipA = 0.3f; hipB = -0.4f; kneeA = 0.6f; kneeB = 0.2f; armA = -1.2f; armB = 0.8f; armSpread = 0.6f;
+        elbowA = 0.5f; elbowB = 0.3f;
     }
     if (horizontal) {
         root.q = qyaw(c.yaw) * qaxis(V3(1, 0, 0), -1.35f);
         root.p = c.pos + V3(0, 0.55f, 0) + qrot(qyaw(c.yaw), V3(0, 0, 0.5f));
     }
-    float hipY = 0.95f * s + bob;
-    float bulk = L.bulk;
-    // legs
+    if (c.riding) {
+        root.q = qyaw(c.yaw) * qaxis(V3(0, 0, 1), -c.bikeLean);
+    }
+
+    // ---- palette ----
+    u32 skin = L.skin, hairC = L.hair;
+    u32 topC = L.shirt, outer = L.jacket, pantsC = L.pants, shoeC = L.shoes;
+    bool sleevesLong = L.top == TOP_JACKET || L.top == TOP_HOODIE || L.top == TOP_SUIT;
+    bool sleeveless = L.top == TOP_TANK || L.top == TOP_SWIM;
+    u32 torsoOuter = (L.top == TOP_JACKET || L.top == TOP_HOODIE || L.top == TOP_SUIT || L.top == TOP_FLORAL) ? outer : topC;
+    if (L.top == TOP_SWIM) torsoOuter = skin;
+
+    float hipY = 0.93f * s + bob;
+    float thighL = 0.45f * s, shinL = 0.44f * s;
+
+    // ---- legs ----
+    v3 hipLp = V3(-0.095f * bw, hipY, 0), hipRp = V3(0.095f * bw, hipY, 0);
     quat legRotA = qaxis(V3(1, 0, 0), hipA), legRotB = qaxis(V3(1, 0, 0), hipB);
-    v3 hipLa = V3(-0.1f * bulk, hipY, 0), hipLb = V3(0.1f * bulk, hipY, 0);
-    v3 kneeP;
-    add_limb(root, hipLa, legRotA, 0.46f * s, 0.15f * bulk, L.pants, &kneeP);
-    quat lowA = legRotA * qaxis(V3(1, 0, 0), -kneeA);
-    v3 ankle;
-    add_limb(root, kneeP, lowA, 0.45f * s, 0.12f * bulk, L.pants, &ankle);
-    add_part(root, ankle + qrot(lowA, V3(0, -0.02f, -0.06f)), lowA, V3(0.11f, 0.08f, 0.25f), L.shoes);
-    add_limb(root, hipLb, legRotB, 0.46f * s, 0.15f * bulk, L.pants, &kneeP);
-    quat lowB = legRotB * qaxis(V3(1, 0, 0), -kneeB);
-    add_limb(root, kneeP, lowB, 0.45f * s, 0.12f * bulk, L.pants, &ankle);
-    add_part(root, ankle + qrot(lowB, V3(0, -0.02f, -0.06f)), lowB, V3(0.11f, 0.08f, 0.25f), L.shoes);
-    // pelvis + torso
-    add_part(root, V3(0, hipY + 0.02f, 0), qidentity(), V3(0.34f * bulk, 0.18f, 0.2f * bulk), L.pants);
-    quat torsoQ = qaxis(V3(1, 0, 0), -torsoPitch);
-    v3 torsoBase = V3(0, hipY + 0.08f, 0);
-    float torsoLen = 0.56f * s;
-    add_part(root, torsoBase + qrot(torsoQ, V3(0, torsoLen * 0.5f, 0)), torsoQ, V3(0.4f * bulk, torsoLen, 0.23f * bulk), L.shirt);
-    v3 neck = torsoBase + qrot(torsoQ, V3(0, torsoLen, 0));
-    // head
-    v3 headC = neck + qrot(torsoQ, V3(0, 0.17f * s, 0));
-    v3 hp = root.p + qrot(root.q, headC);
-    dyn_add(MESH_HUMAN_HEAD, inst_make(hp, root.q * torsoQ, V3(0.12f, 0.145f, 0.13f) * s, V4(hex3(L.skin), 1), V4(0, 0, 0, 0)));
-    if (L.hairStyle != 2) {
-        v3 hc = headC + qrot(torsoQ, V3(0, 0.07f * s, 0.015f));
-        v3 hs = L.hairStyle == 1 ? V3(0.27f, 0.12f, 0.29f) : V3(0.25f, 0.08f, 0.27f);
-        if (L.hairStyle == 3) {
-            add_part(root, hc + V3(0, 0.02f, 0), torsoQ, V3(0.26f, 0.09f, 0.27f), L.shirt);
-            add_part(root, hc + qrot(torsoQ, V3(0, -0.01f, -0.16f)), torsoQ, V3(0.22f, 0.025f, 0.12f), L.shirt);
-        } else {
-            add_part(root, hc, torsoQ, hs * s, L.hair);
-            if (L.hairStyle == 1) add_part(root, headC + qrot(torsoQ, V3(0, -0.06f, 0.1f)), torsoQ, V3(0.24f, 0.24f, 0.08f) * s, L.hair);
+    quat lowA = legRotA * qaxis(V3(1, 0, 0), -kneeA), lowB = legRotB * qaxis(V3(1, 0, 0), -kneeB);
+    v3 kneeL = hipLp + qrot(legRotA, V3(0, -thighL, 0)), kneeR = hipRp + qrot(legRotB, V3(0, -thighL, 0));
+    v3 ankL = kneeL + qrot(lowA, V3(0, -shinL, 0)), ankR = kneeR + qrot(lowB, V3(0, -shinL, 0));
+    u32 thighC = (L.bottom == BOT_SWIM) ? skin : pantsC;
+    u32 shinC = (L.bottom == BOT_PANTS) ? pantsC : skin;
+    float thR = (fem ? 0.085f : 0.088f) * bw, shinR = 0.062f * bw;
+    if (L.bottom == BOT_SKIRT) thighC = skin;
+    add_seg(root, hipLp, kneeL, thR, thighC, thighC == skin ? MAT_SKIN : MAT_CLOTH);
+    add_seg(root, hipRp, kneeR, thR, thighC, thighC == skin ? MAT_SKIN : MAT_CLOTH);
+    add_seg(root, kneeL, ankL, shinR, shinC, shinC == skin ? MAT_SKIN : MAT_CLOTH);
+    add_seg(root, kneeR, ankR, shinR, shinC, shinC == skin ? MAT_SKIN : MAT_CLOTH);
+    if (L.bottom == BOT_SHORTS) {
+        // shorts: a cuff of fabric over the upper thigh
+        add_seg(root, hipLp, lerp(hipLp, kneeL, 0.75f), thR * 1.12f, pantsC);
+        add_seg(root, hipRp, lerp(hipRp, kneeR, 0.75f), thR * 1.12f, pantsC);
+    }
+    // shoes
+    {
+        float shoeH = L.shoeStyle == SHOE_BOOT ? 0.07f : (L.shoeStyle == SHOE_SANDAL ? 0.02f : 0.045f);
+        u32 sc = L.shoeStyle == SHOE_SANDAL ? 0x8A6A4A : shoeC;
+        for (int side = 0; side < 2; side++) {
+            v3 an = side == 0 ? ankL : ankR;
+            quat lq = side == 0 ? lowA : lowB;
+            // foot stays mostly flat: only follow the shin partially
+            quat fq = qnlerp(qidentity(), lq, 0.35f);
+            v3 fc = an + qrot(fq, V3(0, -0.05f, -0.07f));
+            add_rbox(root, fc, fq, V3(0.055f, shoeH, 0.13f), sc, MAT_PLAIN);
+            if (L.shoeStyle == SHOE_SANDAL) add_rbox(root, fc + qrot(fq, V3(0, 0.04f, -0.01f)), fq, V3(0.05f, 0.035f, 0.11f), skin, MAT_SKIN);
+            if (L.shoeStyle == SHOE_BOOT) add_seg(root, an + V3(0, 0.1f, 0), an + V3(0, -0.04f, 0), shinR * 1.25f, sc, MAT_PLAIN);
         }
     }
-    // arms
-    v3 shL = neck + qrot(torsoQ, V3(-0.25f * bulk, -0.06f, 0)), shR = neck + qrot(torsoQ, V3(0.25f * bulk, -0.06f, 0));
-    quat aL = torsoQ * qaxis(V3(0, 0, 1), -armSpread) * qaxis(V3(1, 0, 0), armA);
-    quat aR = torsoQ * qaxis(V3(0, 0, 1), armSpread) * qaxis(V3(1, 0, 0), armB);
-    if (c.aim > 0.01f) aR = qnlerp(aR, torsoQ * qaxis(V3(1, 0, 0), PI * 0.5f), c.aim);
-    v3 el;
-    add_limb(root, shL, aL, 0.3f * s, 0.11f * bulk, L.shirt, &el);
-    add_limb(root, el, aL * qaxis(V3(1, 0, 0), elbow), 0.3f * s, 0.09f, L.skin);
-    add_limb(root, shR, aR, 0.3f * s, 0.11f * bulk, L.shirt, &el);
-    float elR = c.aim > 0.5f ? 0.0f : elbow;
-    add_limb(root, el, aR * qaxis(V3(1, 0, 0), elR), 0.3f * s, 0.09f, L.skin);
-    if (c.aim > 0.5f) {
-        // pistol
-        v3 hand = el + qrot(aR, V3(0, -0.32f * s, 0));
-        add_part(root, hand + qrot(aR, V3(0, -0.04f, -0.06f)), aR * qaxis(V3(1, 0, 0), -PI * 0.5f), V3(0.04f, 0.18f, 0.09f), 0x1A1A1A, MAT_METAL);
+
+    // ---- pelvis + torso ----
+    add_rbox(root, V3(0, hipY + 0.03f, 0), qidentity(), V3((fem ? 0.165f : 0.155f) * bw, 0.085f, 0.1f * bw), L.bottom == BOT_SWIM ? pantsC : pantsC);
+    if (L.bottom == BOT_SKIRT) {
+        // flared skirt
+        add_rbox(root, V3(0, hipY - 0.1f, -0.005f), qidentity(), V3(0.2f * bw, 0.13f, 0.15f * bw), pantsC);
+    }
+    quat torsoQ = qaxis(V3(0, 1, 0), torsoTwist) * qaxis(V3(1, 0, 0), -torsoPitch) * qaxis(V3(0, 0, 1), torsoRoll);
+    v3 tb = V3(0, hipY + 0.1f, 0);
+    auto T = [&](v3 lp) { return tb + qrot(torsoQ, lp * s); };
+    // abdomen + chest
+    float chestW = (fem ? 0.165f : 0.2f) * bw, waistW = (fem ? 0.13f : 0.155f) * bw;
+    add_rbox(root, T(V3(0, 0.1f, 0)), torsoQ, V3(waistW, 0.12f * s, 0.098f * bw), L.top == TOP_SWIM && !fem ? skin : torsoOuter == outer && L.top != TOP_FLORAL ? topC : torsoOuter,
+             (L.top == TOP_SWIM && !fem) ? MAT_SKIN : MAT_CLOTH);
+    add_rbox(root, T(V3(0, 0.31f, 0.005f)), torsoQ, V3(chestW, 0.14f * s, 0.112f * bw), L.top == TOP_SWIM ? skin : torsoOuter, L.top == TOP_SWIM ? MAT_SKIN : MAT_CLOTH);
+    if (L.top == TOP_SWIM && fem) add_rbox(root, T(V3(0, 0.31f, -0.02f)), torsoQ, V3(chestW * 0.95f, 0.06f, 0.1f * bw), topC);
+    if (fem) add_rbox(root, T(V3(0, 0.3f, -0.085f)), torsoQ, V3(chestW * 0.75f, 0.05f, 0.04f), L.top == TOP_SWIM ? topC : (torsoOuter == outer && L.top != TOP_FLORAL ? topC : torsoOuter));
+    // open jacket / suit: show the shirt underneath with a front strip
+    if (L.top == TOP_JACKET || L.top == TOP_SUIT) {
+        add_rbox(root, T(V3(0, 0.24f, -0.103f * bw)), torsoQ, V3(0.06f * bw, 0.2f * s, 0.012f), topC);
+        if (L.top == TOP_SUIT) add_rbox(root, T(V3(0, 0.22f, -0.118f * bw)), torsoQ, V3(0.018f, 0.15f * s, 0.008f), 0x8A1530);
+        // jacket lower hem over the abdomen
+        add_rbox(root, T(V3(0, 0.08f, 0.0f)), torsoQ, V3(waistW * 1.12f, 0.1f * s, 0.108f * bw), outer);
+    }
+    if (L.top == TOP_HOODIE) {
+        // hood bunched behind the neck + front pocket
+        add_rbox(root, T(V3(0, 0.47f, 0.08f)), torsoQ, V3(0.12f * bw, 0.06f, 0.07f), outer);
+        add_rbox(root, T(V3(0, 0.08f, -0.1f * bw)), torsoQ, V3(0.1f * bw, 0.05f, 0.012f), shade_col(outer, 0.85f));
+    }
+    if (L.top == TOP_FLORAL) {
+        // a few bright flowers on the shirt
+        u32 fl[3] = {0xFFFFFF, 0xFFD23F, 0xFF4F9A};
+        for (int i = 0; i < 7; i++) {
+            float fx = ((i * 37) % 7 - 3) * 0.045f * bw, fy = 0.12f + ((i * 53) % 5) * 0.07f;
+            add_sphere(root, T(V3(fx, fy, -0.112f * bw)), V3(0.028f, 0.028f, 0.012f), fl[i % 3], MAT_CLOTH);
+        }
+        for (int i = 0; i < 4; i++) {
+            float fy = 0.15f + i * 0.09f;
+            add_sphere(root, T(V3(0.0f, fy, 0.113f * bw)), V3(0.03f, 0.03f, 0.012f), fl[(i + 1) % 3], MAT_CLOTH);
+        }
+    }
+    // neck & head
+    v3 neckB = T(V3(0, 0.44f, 0)), neckT = T(V3(0, 0.53f, -0.005f));
+    add_seg(root, neckB, neckT, 0.052f * bw, skin, MAT_SKIN);
+    quat headQ = torsoQ * qaxis(V3(1, 0, 0), headPitch - c.aimPitch * c.aim * 0.5f);
+    v3 headC = neckT + qrot(headQ, V3(0, 0.1f * s, -0.01f));
+    float hr = 0.112f * s;
+    dyn_add(MESH_HEAD, inst_make(bone_pt(root, headC), root.q * headQ, V3(hr * 0.92f, hr * 1.12f, hr * 1.0f), V4(hex3(skin), 1), V4((float)MAT_SKIN, 0, 0, 0)));
+    auto H = [&](v3 lp) { return headC + qrot(headQ, lp); };
+    // face: eyes, brows, mouth
+    {
+        u32 eye = 0x15100C;
+        add_sphere(root, H(V3(-0.036f, 0.018f, -0.098f)), V3(0.013f, 0.011f, 0.008f), eye);
+        add_sphere(root, H(V3(0.036f, 0.018f, -0.098f)), V3(0.013f, 0.011f, 0.008f), eye);
+        add_rbox(root, H(V3(-0.037f, 0.045f, -0.1f)), headQ, V3(0.022f, 0.005f, 0.006f), hairC, MAT_PLAIN);
+        add_rbox(root, H(V3(0.037f, 0.045f, -0.1f)), headQ, V3(0.022f, 0.005f, 0.006f), hairC, MAT_PLAIN);
+        add_rbox(root, H(V3(0, -0.058f, -0.094f)), headQ, V3(0.024f, 0.006f, 0.006f), fem ? 0xB0404A : shade_col(skin, 0.6f), MAT_PLAIN);
+        if (L.beard) add_rbox(root, H(V3(0, -0.075f, -0.06f)), headQ, V3(0.075f, 0.045f, 0.055f), hairC, MAT_CLOTH);
+    }
+    // hair
+    {
+        int hs = L.hairStyle;
+        bool hatOn = L.hat != HAT_NONE;
+        if (hs != HAIR_BALD) {
+            if (hs == HAIR_AFRO && !hatOn) {
+                dyn_add(MESH_AFRO, inst_make(bone_pt(root, H(V3(0, 0.05f, 0.015f))), root.q * headQ, V3(0.15f, 0.14f, 0.15f) * s, V4(hex3(hairC), 1), V4((float)MAT_CLOTH, 0, 0, 0)));
+            } else {
+                if (hs == HAIR_BUZZ) add_rbox(root, H(V3(0, 0.085f, 0.02f)), headQ, V3(0.106f, 0.052f, 0.108f), hairC, MAT_CLOTH);
+                else {
+                    add_rbox(root, H(V3(0, 0.103f, 0.018f)), headQ, V3(0.116f, 0.055f, 0.118f), hairC, MAT_CLOTH);
+                    add_rbox(root, H(V3(0, 0.02f, 0.07f)), headQ, V3(0.112f, 0.085f, 0.058f), hairC, MAT_CLOTH);
+                    // sideburns
+                    add_rbox(root, H(V3(-0.1f, 0.03f, 0.0f)), headQ, V3(0.014f, 0.045f, 0.04f), hairC, MAT_CLOTH);
+                    add_rbox(root, H(V3(0.1f, 0.03f, 0.0f)), headQ, V3(0.014f, 0.045f, 0.04f), hairC, MAT_CLOTH);
+                }
+                if (hs == HAIR_LONG) add_rbox(root, H(V3(0, -0.12f, 0.07f)), headQ, V3(0.115f, 0.16f, 0.055f), hairC, MAT_CLOTH);
+                if (hs == HAIR_BOB) {
+                    add_rbox(root, H(V3(-0.095f, -0.03f, 0.025f)), headQ, V3(0.035f, 0.09f, 0.085f), hairC, MAT_CLOTH);
+                    add_rbox(root, H(V3(0.095f, -0.03f, 0.025f)), headQ, V3(0.035f, 0.09f, 0.085f), hairC, MAT_CLOTH);
+                    add_rbox(root, H(V3(0, -0.03f, 0.075f)), headQ, V3(0.12f, 0.09f, 0.05f), hairC, MAT_CLOTH);
+                }
+                if (hs == HAIR_PONY) {
+                    v3 base = H(V3(0, 0.03f, 0.12f));
+                    v3 tip = base + V3(0, -0.28f, 0.06f) + qrot(torsoQ, V3(sinf(ph) * 0.03f, 0, 0));
+                    dyn_add(MESH_PONYTAIL, inst_make(bone_pt(root, base), root.q * qfrom_to(V3(0, -1, 0), norm(tip - base)), V3(1, len(tip - base), 1), V4(hex3(hairC), 1), V4((float)MAT_CLOTH, 0, 0, 0)));
+                }
+                if (hs == HAIR_BUN) add_sphere(root, H(V3(0, 0.1f, 0.09f)), V3(0.055f, 0.05f, 0.055f), hairC, MAT_CLOTH);
+            }
+        }
+        if (hatOn) {
+            static const int hatMesh[HAT_COUNT] = {0, MESH_HAT_CAP, MESH_HAT_BEANIE, MESH_HAT_SUN, MESH_HAT_COWBOY, MESH_HAT_HELMET};
+            v3 hp = H(V3(0, 0.075f, 0.005f));
+            dyn_add(hatMesh[L.hat], inst_make(bone_pt(root, hp), root.q * headQ, V3(1, 1, 1) * s, V4(hex3(L.hatCol), 1), V4(0, 0, 0, 0)));
+        }
+        if (L.glasses) {
+            v3 gp = H(V3(0, 0.02f, -0.112f));
+            dyn_add(L.glasses == 2 ? MESH_AVIATORS : MESH_SHADES, inst_make(bone_pt(root, gp), root.q * headQ, V3(1, 1, 1) * s, V4(1, 1, 1, 1), V4(0, 0, 0, 0)));
+        }
+    }
+
+    // ---- arms ----
+    float shX = (fem ? 0.165f : 0.2f) * bw;
+    v3 shL = T(V3(-shX / s, 0.42f, 0)), shR = T(V3(shX / s, 0.42f, 0));
+    float upL = 0.29f * s, loL = 0.27f * s;
+    v3 elL, elR, haL, haR;
+    // free (FK) arms
+    {
+        quat aLq = torsoQ * qaxis(V3(0, 0, 1), -armSpread) * qaxis(V3(1, 0, 0), armA);
+        quat aRq = torsoQ * qaxis(V3(0, 0, 1), armSpread) * qaxis(V3(1, 0, 0), armB);
+        elL = shL + qrot(aLq, V3(0, -upL, 0));
+        elR = shR + qrot(aRq, V3(0, -upL, 0));
+        haL = elL + qrot(aLq * qaxis(V3(1, 0, 0), elbowA), V3(0, -loL, 0));
+        haR = elR + qrot(aRq * qaxis(V3(1, 0, 0), elbowB), V3(0, -loL, 0));
+    }
+    int w = c.weapon;
+    int hold = (w > 0 && w < WP_COUNT) ? WDEF[w].hold : HOLD_NONE;
+    bool upright = c.state == CS_WALK || c.state == CS_AIR;
+    v3 gunFwd = V3(0, 0, -1), gunUp = V3(0, 1, 0), grip = haR;
+    bool showGun = false;
+    if (upright && !c.riding) {
+        float ap = c.aimPitch;
+        v3 aimDir = norm(V3(0, sinf(ap), -cosf(ap)));
+        float a = c.aim;
+        float kick = c.recoil;
+        if (hold == HOLD_PISTOL) {
+            showGun = true;
+            // low ready -> two handed aim
+            v3 lowGrip = shR + V3(0.02f, -0.48f * s, -0.16f);
+            v3 aimGrip = T(V3(0.02f, 0.36f, 0)) + aimDir * (0.5f * s) + V3(0.03f, -0.02f, 0) - aimDir * kick * 0.08f;
+            grip = lerp(lowGrip, aimGrip, a);
+            gunFwd = norm(lerp(norm(V3(0, -0.55f, -1)), aimDir + V3(0, kick * 0.6f, 0), a));
+            v3 lhand = grip + V3(-0.035f, -0.03f, 0.02f);
+            if (a > 0.3f) {
+                haL = lerp(haL, lhand, saturate((a - 0.3f) * 2.0f));
+                elL = ik_two_bone(shL, haL, upL, loL, V3(-0.6f, -0.8f, 0.1f));
+            }
+            haR = grip;
+            elR = ik_two_bone(shR, haR, upL, loL, V3(0.6f, -0.8f, 0.2f));
+        } else if (hold == HOLD_RIFLE || hold == HOLD_SHOULDER) {
+            showGun = true;
+            bool shoulder = hold == HOLD_SHOULDER;
+            v3 lowDir = norm(V3(-0.35f, -0.45f, -1));
+            v3 dir = norm(lerp(lowDir, aimDir + V3(0, kick * 0.8f, 0), a));
+            v3 lowGrip = T(V3(0.14f, 0.12f, -0.12f));
+            v3 aimGrip = shR + V3(-0.02f, shoulder ? -0.05f : -0.08f, 0) + aimDir * (shoulder ? 0.08f : 0.2f) - aimDir * kick * 0.06f;
+            if (shoulder) aimGrip = aimGrip + V3(0, 0.0f, 0);
+            grip = lerp(lowGrip, aimGrip, a);
+            gunFwd = dir;
+            haR = grip;
+            haL = grip + dir * (shoulder ? 0.32f : 0.36f) + V3(0, shoulder ? 0.0f : -0.03f, 0);
+            elR = ik_two_bone(shR, haR, upL, loL, V3(0.7f, -0.7f, 0.2f));
+            elL = ik_two_bone(shL, haL, upL, loL, V3(-0.5f, -0.9f, 0.1f));
+        } else if (hold == HOLD_MELEE || hold == HOLD_THROW || w == WP_FIST) {
+            float at = c.attackT;
+            if (at > 0) {
+                if (w == WP_BAT) {
+                    // horizontal two-hand swing from right-back to left-front
+                    float k = 1.0f - at;
+                    float ang = lerpf(1.6f, -1.4f, smoothstepf(0.0f, 0.7f, k));
+                    v3 center = T(V3(0, 0.3f, 0));
+                    grip = center + V3(sinf(ang) * 0.32f, -0.05f, -cosf(ang) * 0.32f);
+                    gunFwd = norm(V3(sinf(ang), 0.15f, -cosf(ang)));
+                    gunFwd = norm(V3(gunFwd.x, 0.2f, gunFwd.z));
+                    haR = grip;
+                    haL = grip + V3(-0.03f, -0.06f, 0.03f);
+                    elR = ik_two_bone(shR, haR, upL, loL, V3(0.6f, -0.8f, 0.3f));
+                    elL = ik_two_bone(shL, haL, upL, loL, V3(-0.6f, -0.8f, 0.3f));
+                    showGun = true;
+                    gunUp = V3(0, 1, 0);
+                    // bat points along the swing; mesh extends along +y so orient up = swing dir
+                    quat q = qlook(V3(0, 1, 0), gunFwd);
+                    dyn_add(MESH_WEAP0 + WP_BAT, inst_make(bone_pt(root, grip), root.q * q, V3(1, 1, 1), V4(1, 1, 1, 1), V4(0, 0, 0, 0)));
+                    showGun = false;
+                } else if (w == WP_GRENADE) {
+                    float k = 1.0f - at;
+                    v3 back = shR + V3(0.05f, 0.25f, 0.25f), front = shR + V3(0, 0.15f, -0.55f);
+                    haR = k < 0.45f ? lerp(shR + V3(0.1f, -0.3f, 0.1f), back, k / 0.45f) : lerp(back, front, (k - 0.45f) / 0.55f);
+                    elR = ik_two_bone(shR, haR, upL, loL, V3(0.5f, -0.5f, 0.5f));
+                } else {
+                    // punch: right jab forward and back
+                    float k = sinf(saturate(1.0f - at) * PI);
+                    v3 guard = shR + V3(-0.05f, -0.2f, -0.2f);
+                    haR = lerp(guard, shR + V3(-0.08f, -0.02f, -0.55f * s), k);
+                    elR = ik_two_bone(shR, haR, upL, loL, V3(0.7f, -0.6f, 0.1f));
+                    haL = shL + V3(0.06f, -0.2f, -0.2f);
+                    elL = ik_two_bone(shL, haL, upL, loL, V3(-0.7f, -0.6f, 0.1f));
+                }
+            } else if (w == WP_BAT) {
+                // bat resting on the shoulder
+                showGun = false;
+                v3 g = shR + V3(0.04f, -0.38f, -0.12f);
+                haR = g;
+                elR = ik_two_bone(shR, haR, upL, loL, V3(0.6f, -0.8f, 0.1f));
+                quat q = qlook(V3(0, 1, 0), norm(V3(0.1f, 0.2f, 1)));
+                q = qfrom_to(V3(0, 1, 0), norm(V3(0.15f, 0.9f, 0.45f)));
+                dyn_add(MESH_WEAP0 + WP_BAT, inst_make(bone_pt(root, g), root.q * q, V3(1, 1, 1), V4(1, 1, 1, 1), V4(0, 0, 0, 0)));
+            } else if (w == WP_GRENADE && c.aim > 0.3f) {
+                haR = shR + V3(0.08f, 0.1f, 0.2f);
+                elR = ik_two_bone(shR, haR, upL, loL, V3(0.5f, -0.6f, 0.3f));
+            }
+        }
+        if (c.reloadT > 0 && showGun) {
+            // reload: tilt the gun and bring the left hand to the magazine
+            float k = sinf((1.0f - c.reloadT) * PI);
+            gunFwd = norm(gunFwd + V3(0.3f, -0.6f, 0) * k);
+            haL = lerp(haL, grip + V3(0, -0.12f, -0.05f), k);
+            elL = ik_two_bone(shL, haL, upL, loL, V3(-0.5f, -0.9f, 0.1f));
+        }
+    } else if (c.riding) {
+        // hands on the handlebars
+        haL = V3(-0.3f, 1.02f + 0.0f, -0.48f) + V3(0, -0.02f, 0);
+        haR = V3(0.3f, 1.02f, -0.48f);
+        haL = haL + V3(0, 0, 0);
+        elL = ik_two_bone(shL, haL, upL, loL, V3(-0.8f, -0.4f, 0.3f));
+        elR = ik_two_bone(shR, haR, upL, loL, V3(0.8f, -0.4f, 0.3f));
+    }
+    // sleeves + forearms
+    u32 sleeveC = L.top == TOP_SUIT || L.top == TOP_JACKET || L.top == TOP_HOODIE || L.top == TOP_FLORAL ? outer : topC;
+    float uaR = 0.052f * bw, faR = 0.042f * bw;
+    for (int side = 0; side < 2; side++) {
+        v3 sh = side == 0 ? shL : shR, el = side == 0 ? elL : elR, ha = side == 0 ? haL : haR;
+        if (sleeveless) add_seg(root, sh, el, uaR, skin, MAT_SKIN);
+        else {
+            add_seg(root, sh, el, uaR * 1.08f, sleeveC);
+            if (!sleevesLong) add_seg(root, lerp(sh, el, 0.6f), el, uaR * 0.98f, skin, MAT_SKIN);
+        }
+        add_seg(root, el, ha, faR, sleevesLong ? sleeveC : skin, sleevesLong ? MAT_CLOTH : MAT_SKIN);
+        if (sleevesLong) add_seg(root, lerp(el, ha, 0.85f), ha, faR * 0.9f, skin, MAT_SKIN);
+        // hand
+        v3 dir = norm(ha - el);
+        add_rbox(root, ha + dir * 0.045f, qfrom_to(V3(0, -1, 0), dir), V3(0.035f, 0.05f, 0.022f), skin, MAT_SKIN);
+    }
+    // shoulder caps (rounded deltoids)
+    add_sphere(root, shL + V3(0, 0.005f, 0), V3(0.06f, 0.055f, 0.06f) * bw, sleeveless ? skin : sleeveC, sleeveless ? MAT_SKIN : MAT_CLOTH);
+    add_sphere(root, shR + V3(0, 0.005f, 0), V3(0.06f, 0.055f, 0.06f) * bw, sleeveless ? skin : sleeveC, sleeveless ? MAT_SKIN : MAT_CLOTH);
+
+    if (showGun) {
+        draw_weapon(root, w, grip, gunFwd, gunUp);
+        // muzzle flash while recoiling
+        if (c.recoil > 0.6f && w >= WP_PISTOL && w <= WP_SNIPER) {
+            float bl = w == WP_PISTOL ? 0.2f : (w == WP_SMG ? 0.36f : (w == WP_SNIPER ? 0.97f : (w == WP_SHOTGUN ? 0.74f : 0.62f)));
+            v3 muzzle = bone_pt(root, grip + gunFwd * bl + V3(0, 0.06f, 0));
+            sprite_add(muzzle, w == WP_SHOTGUN ? 0.7f : 0.45f, V4(6.0f, 3.6f, 1.2f, 1.0f), 2);
+        }
+    } else if (hold == HOLD_PISTOL && !upright) {
+        // keep small guns hidden when not upright
+    } else if ((hold == HOLD_RIFLE || hold == HOLD_SHOULDER) && c.state != CS_SWIM) {
+        // long gun slung on the back
+        v3 back = T(V3(0.02f, 0.28f, 0.14f));
+        dyn_add(MESH_WEAP0 + w, inst_make(bone_pt(root, back), root.q * torsoQ * qaxis(V3(0, 0, 1), 0.7f) * qaxis(V3(1, 0, 0), PI * 0.5f), V3(1, 1, 1), V4(1, 1, 1, 1), V4(0, 0, 0, 0)));
+    }
+    if (c.armor > 1.0f && L.top != TOP_SWIM) {
+        // body armor vest
+        add_rbox(root, T(V3(0, 0.25f, 0.0f)), torsoQ, V3(chestW * 1.08f, 0.17f * s, 0.122f * bw), 0x2B3A55, MAT_CLOTH);
     }
     if (c.state == CS_PARACHUTE) {
-        v3 cp = root.p + V3(0, 6.2f, 0);
-        dyn_add(MESH_PARACHUTE, inst_make(cp, root.q, V3(1, 1, 1), V4(1.0f, 0.35f, 0.55f, 1), V4(0, 0, 0, 0)));
+        v3 cp = c.pos + V3(0, 6.2f, 0);
+        dyn_add(MESH_PARACHUTE, inst_make(cp, qyaw(c.yaw), V3(1, 1, 1), V4(1.0f, 0.35f, 0.55f, 1), V4(0, 0, 0, 0)));
     }
 }
 
@@ -269,7 +627,8 @@ static bool character_ragdoll_step(Character& c, float dt) {
 // ---------------------------------------------------------------------
 //  Pedestrians
 // ---------------------------------------------------------------------
-enum PedMode { PED_WANDER, PED_FLEE, PED_IDLE, PED_COP, PED_DRIVER };
+enum PedMode { PED_WANDER, PED_FLEE, PED_IDLE, PED_COP, PED_DRIVER, PED_COMBAT, PED_FOLLOW, PED_STORY, PED_GUARD };
+enum Faction { FAC_CIVIL, FAC_COP, FAC_GANG, FAC_KANE, FAC_BUDDY };
 
 struct Ped {
     bool active;
@@ -286,6 +645,22 @@ struct Ped {
     bool cop;
     float shootT;
     bool keep;       // never despawn (mission ped)
+    // combat
+    int faction;
+    bool dead;
+    float deadT;
+    float accuracy;  // 0..1
+    float fireT;     // time until next shot
+    int burst;       // shots left in the current burst
+    int clipLeft;
+    float strafeT;
+    float strafeDir;
+    float alertT;
+    int group;       // mission group id (0 = none)
+    int ride;        // vehicle the ped sits in as a passenger (-1 none)
+    float lastHitT;
+    bool killedByPlayer;
+    char name[16];   // story characters
 };
 
 #define MAX_PEDS 140
@@ -298,6 +673,7 @@ static int ped_alloc() {
             memset(&g_peds[i], 0, sizeof(Ped));
             g_peds[i].active = true;
             g_peds[i].vehicle = -1;
+            g_peds[i].ride = -1;
             return i;
         }
     return -1;
@@ -324,7 +700,8 @@ static void ped_pick_wander_target(Ped& p) {
 }
 
 static void ped_flee_from(Ped& p, v3 threat, float time) {
-    if (p.mode == PED_COP) return;
+    if (p.mode == PED_COP || p.mode == PED_COMBAT || p.mode == PED_FOLLOW || p.mode == PED_STORY || p.dead) return;
+    if (p.mode == PED_GUARD) { p.alertT = 1.0f; return; }
     p.mode = PED_FLEE;
     p.threat = threat;
     p.timer = time;
@@ -334,12 +711,14 @@ static void ped_update(Ped& p, int idx, float dt, v3 playerPos) {
     Character& c = p.ch;
     if (c.state == CS_RAGDOLL) {
         if (character_ragdoll_step(c, dt)) {
+            if (p.dead || c.health <= 0) { c.state = CS_DEAD; c.stateTime = 0; p.dead = true; c.vel = V3(0, 0, 0); return; }
             c.state = CS_WALK;
             c.vel = V3(0, 0, 0);
             ped_flee_from(p, playerPos, 8.0f);
         }
         return;
     }
+    if (c.state == CS_DEAD) { c.stateTime += dt; p.deadT += dt; return; }
     if (c.state == CS_IN_VEHICLE) return;
     if (c.state == CS_LIE) {
         c.stateTime += dt;

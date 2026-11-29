@@ -100,7 +100,39 @@ static void minimap_draw() {
     }
 }
 
+// radial weapon selector (hold TAB / LB)
+static void weapon_wheel_draw() {
+    Player& p = G.player;
+    if (!p.wheelOpen) return;
+    float s = g_ui.scale;
+    float cx = g_ui.w * 0.5f, cy = g_ui.h * 0.5f;
+    float R0 = 120 * s, R1 = 300 * s;
+    ui_circle(cx, cy, R1 + 16 * s, C(0, 0, 0, 120), 48);
+    for (int i = 0; i < 8; i++) {
+        int w = WHEEL_SLOTS[i];
+        if (w == WP_BAT && !has_weapon(WP_BAT)) w = WP_FIST;
+        bool owned = has_weapon(w);
+        bool sel = p.wheelSel == i;
+        float a0 = -PI * 0.5f + (i - 0.5f) * (TAU / 8) + 0.02f, a1 = a0 + TAU / 8 - 0.04f;
+        ui_ring(cx, cy, R0, R1, sel ? C(255, 90, 180, 220) : C(20, 20, 35, owned ? 210 : 140), 10, a0, a1);
+        float am = (a0 + a1) * 0.5f, rm = (R0 + R1) * 0.5f;
+        float tx = cx + cosf(am) * rm, ty = cy + sinf(am) * rm;
+        u32 tc = owned ? (sel ? C(255, 255, 255) : C(230, 230, 240)) : C(120, 120, 130);
+        ui_text(tx, ty - 2 * s, 22 * s, WDEF[w].name, tc, ALIGN_CENTER);
+        if (owned && WDEF[w].clip > 0) {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "%d", weapon_total_ammo(w));
+            ui_text(tx, ty + 26 * s, 20 * s, buf, sel ? C(255, 255, 255) : C(61, 225, 220), ALIGN_CENTER);
+        }
+    }
+    int cw = WHEEL_SLOTS[p.wheelSel];
+    if (cw == WP_BAT && !has_weapon(WP_BAT)) cw = WP_FIST;
+    ui_circle(cx, cy, R0 - 8 * s, C(10, 10, 20, 230), 40);
+    ui_text(cx, cy + 8 * s, 26 * s, has_weapon(cw) ? WDEF[cw].name : "-", C(255, 255, 255), ALIGN_CENTER);
+}
+
 static void hud_draw() {
+    if (!G.settings.hud) return;
     float s = g_ui.scale;
     float W_ = g_ui.w, H_ = g_ui.h;
     Player& p = G.player;
@@ -122,8 +154,10 @@ static void hud_draw() {
         ui_star(x, y, 15 * s, on ? (flash ? C(255, 255, 255) : C(255, 205, 40)) : C(255, 255, 255, 40));
     }
     // ammo
-    if (p.vehicle < 0 && p.weapon == 1) {
-        snprintf(buf, sizeof(buf), "PISTOL  %d", p.ammo);
+    if (p.vehicle < 0 && p.weapon != WP_FIST) {
+        const WeaponDef& wd = WDEF[p.weapon];
+        if (wd.clip > 0) snprintf(buf, sizeof(buf), "%s  %d / %d", wd.name, p.clip[p.weapon], p.ammo[p.weapon]);
+        else snprintf(buf, sizeof(buf), "%s", wd.name);
         ui_text_shadow(W_ - 40 * s, 200 * s, 22 * s, buf, C(255, 255, 255, 200), ALIGN_RIGHT);
     }
     // vehicle gauges (bottom right)
@@ -165,14 +199,24 @@ static void hud_draw() {
             float a = clampf(G.stationTimer, 0, 1);
             ui_text_shadow(W_ * 0.5f, 70 * s, 34 * s, RADIO_NAMES[G.station], C(255, 110, 220, (int)(255 * a)), ALIGN_CENTER, 0.12f);
         }
-    } else if (p.aiming) {
-        // crosshair
+    } else if (p.aiming && p.weapon == WP_SNIPER) {
+        // scope
+        float cx = W_ * 0.5f, cy = H_ * 0.5f, r = H_ * 0.42f;
+        ui_ring(cx, cy, r, maxf(W_, H_), C(0, 0, 0, 255), 64);
+        ui_rect(cx - r, cy - 1 * s, r * 2, 2 * s, C(0, 0, 0, 230));
+        ui_rect(cx - 1 * s, cy - r, 2 * s, r * 2, C(0, 0, 0, 230));
+        ui_circle(cx, cy, 3 * s, G.hitMarker > 0 ? C(255, 60, 60) : C(255, 40, 40, 230), 12);
+    } else if (p.aiming && G.settings.crosshair > 0) {
         float cx = W_ * 0.5f, cy = H_ * 0.5f;
         u32 cc = G.hitMarker > 0 ? C(255, 60, 60) : C(255, 255, 255, 220);
-        ui_rect(cx - 12 * s, cy - 1 * s, 8 * s, 2 * s, cc);
-        ui_rect(cx + 4 * s, cy - 1 * s, 8 * s, 2 * s, cc);
-        ui_rect(cx - 1 * s, cy - 12 * s, 2 * s, 8 * s, cc);
-        ui_rect(cx - 1 * s, cy + 4 * s, 2 * s, 8 * s, cc);
+        if (G.settings.crosshair == 1) ui_circle(cx, cy, 3 * s, cc, 12);
+        else {
+            float gap = 4 * s + (p.weapon == WP_SHOTGUN ? 10 * s : 0) + p.ch.recoil * 6 * s;
+            ui_rect(cx - 8 * s - gap, cy - 1 * s, 8 * s, 2 * s, cc);
+            ui_rect(cx + gap, cy - 1 * s, 8 * s, 2 * s, cc);
+            ui_rect(cx - 1 * s, cy - 8 * s - gap, 2 * s, 8 * s, cc);
+            ui_rect(cx - 1 * s, cy + gap, 2 * s, 8 * s, cc);
+        }
     }
     if (p.vehicle >= 0 && (vdef(&g_veh[p.vehicle]).cls == VC_HELI || g_veh[p.vehicle].type == VT_JET)) {
         float cx = W_ * 0.5f, cy = H_ * 0.5f;
@@ -230,7 +274,7 @@ static void hud_draw() {
         ui_rect(40 * s, 230 * s, 5 * s, 44 * s, C(255, 80, 200));
         ui_text(58 * s, 260 * s, 24 * s, G.helpMsg.text, C(255, 255, 255));
     }
-    if (G.showFps) {
+    if (G.settings.showFps) {
         snprintf(buf, sizeof(buf), "%.0f fps  dc %d  veh %d", G.fps, g_drawCalls, 0);
         ui_text_shadow(20 * s, 30 * s, 20 * s, buf, C(255, 255, 0));
     }
@@ -241,6 +285,15 @@ static void hud_draw() {
         ui_rect(0, H_ - 30 * s, W_, 30 * s, C(255, 0, 0, (int)(90 * a)));
     }
     if (G.hitMarker > 0) G.hitMarker -= 1.0f / 60.0f;
+    // damage direction indicator
+    if (G.settings.damageIndicators && G.hitDirT > 0 && p.vehicle < 0) {
+        float a = clampf(G.hitDirT, 0, 1);
+        float rel = wrap_angle(G.hitDirYaw - G.cam.yaw);
+        float ang = -rel - PI * 0.5f;
+        float cx = W_ * 0.5f, cy = H_ * 0.5f, r0 = 150 * s, r1 = 172 * s;
+        ui_ring(cx, cy, r0, r1, C(255, 40, 40, (int)(200 * a)), 12, ang - 0.32f, ang + 0.32f);
+    }
+    weapon_wheel_draw();
 }
 
 // ---------------------------------------------------------------------

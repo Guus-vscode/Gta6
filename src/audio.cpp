@@ -14,11 +14,7 @@
 #define ATOMIC_STORE(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 #endif
 
-enum SoundId {
-    SND_CRASH, SND_CRASH_SMALL, SND_EXPLOSION, SND_GUNSHOT, SND_HORN, SND_SPLASH, SND_PICKUP, SND_BLIP,
-    SND_PUNCH, SND_THUNDER, SND_STEP, SND_DOOR, SND_WHOOSH, SND_JINGLE, SND_FAIL, SND_CHECKPOINT,
-    SND_COUNT
-};
+// SoundId lives in assets.cpp (needed earlier by the weapon table)
 
 struct SoundBuf { float* data; int len; };
 static SoundBuf g_snd[SND_COUNT];
@@ -38,7 +34,7 @@ struct AudioShared {
     float wind, waves, city, rain, siren, sirenPan, hornVol, hornPan;
     float radioVol;
     int station;
-    float master, sfxVol, musicVol;
+    float master, sfxVol, musicVol, ambVol;
     float underwater;
     float slowmo;
 };
@@ -255,6 +251,97 @@ static void synth_sounds() {
             d[i] = osc_square(fract_f(t * f), f / AUDIO_RATE) * expf(-tt * (k == 3 ? 2.0f : 5.0f)) * 0.18f;
         }
     }
+    // shotgun: wide noise blast with a deep body
+    {
+        float* d = snd_alloc(SND_SHOTGUN, 0.8f);
+        OnePole a = {0}, b = {0};
+        for (int i = 0; i < g_snd[SND_SHOTGUN].len; i++) {
+            float t = (float)i / AUDIO_RATE;
+            float n = noisef();
+            d[i] = clampf((n * expf(-t * 40.0f) * 1.4f + lp1(&a, n, lp_coef(450)) * expf(-t * 6.0f) * 2.6f +
+                           lp1(&b, n, lp_coef(2000)) * expf(-t * 18.0f) + sinf(t * TAU * (90 - t * 60)) * expf(-t * 14)) * 0.75f, -1.2f, 1.2f);
+        }
+    }
+    // rifle: sharp crack with a short tail
+    {
+        float* d = snd_alloc(SND_RIFLE, 0.45f);
+        OnePole a = {0};
+        for (int i = 0; i < g_snd[SND_RIFLE].len; i++) {
+            float t = (float)i / AUDIO_RATE;
+            float n = noisef();
+            d[i] = (n * expf(-t * 90.0f) * 1.5f + lp1(&a, n, lp_coef(1100)) * expf(-t * 12.0f) * 1.3f + sinf(t * TAU * 180) * expf(-t * 40)) * 0.75f;
+        }
+    }
+    // sniper: huge crack + long echo
+    {
+        float* d = snd_alloc(SND_SNIPER, 1.6f);
+        OnePole a = {0}, b = {0};
+        for (int i = 0; i < g_snd[SND_SNIPER].len; i++) {
+            float t = (float)i / AUDIO_RATE;
+            float n = noisef();
+            float echo = t > 0.25f ? lp1(&b, n, lp_coef(600)) * expf(-(t - 0.25f) * 3.0f) * 0.9f : 0.0f;
+            d[i] = clampf((n * expf(-t * 70.0f) * 2.0f + lp1(&a, n, lp_coef(800)) * expf(-t * 7.0f) * 2.2f + echo) * 0.7f, -1.2f, 1.2f);
+        }
+    }
+    // reload: two metallic clicks
+    {
+        float* d = snd_alloc(SND_RELOAD, 0.6f);
+        for (int i = 0; i < g_snd[SND_RELOAD].len; i++) {
+            float t = (float)i / AUDIO_RATE;
+            float c1 = t < 0.1f ? (noisef() * 0.6f + sinf(t * TAU * 2400)) * expf(-t * 80) : 0.0f;
+            float t2 = t - 0.38f;
+            float c2 = t2 > 0 ? (noisef() * 0.8f + sinf(t2 * TAU * 1800) + sinf(t2 * TAU * 3100) * 0.5f) * expf(-t2 * 60) : 0.0f;
+            d[i] = (c1 + c2) * 0.35f;
+        }
+    }
+    {
+        float* d = snd_alloc(SND_CLICK, 0.06f);
+        for (int i = 0; i < g_snd[SND_CLICK].len; i++) {
+            float t = (float)i / AUDIO_RATE;
+            d[i] = (noisef() * 0.5f + sinf(t * TAU * 2800)) * expf(-t * 120) * 0.3f;
+        }
+    }
+    {
+        float* d = snd_alloc(SND_BOUNCE, 0.15f);
+        for (int i = 0; i < g_snd[SND_BOUNCE].len; i++) {
+            float t = (float)i / AUDIO_RATE;
+            d[i] = (sinf(t * TAU * 900) + sinf(t * TAU * 1430) * 0.6f + noisef() * 0.3f) * expf(-t * 45) * 0.4f;
+        }
+    }
+    // talk: a short vowel-like syllable (formants), pitched per speaker at play time
+    {
+        float* d = snd_alloc(SND_TALK, 0.11f);
+        float ph = 0;
+        SVF f1 = {0, 0};
+        for (int i = 0; i < g_snd[SND_TALK].len; i++) {
+            float t = (float)i / AUDIO_RATE;
+            float f = 180.0f + 30.0f * sinf(t * 40.0f);
+            ph += f / AUDIO_RATE;
+            if (ph >= 1) ph -= 1;
+            float src = osc_saw(ph, f / AUDIO_RATE);
+            float env = sinf(PI * t / 0.11f);
+            d[i] = svf_lp(&f1, src, 900 + 700 * sinf(t * 30.0f), 0.75f) * env * 0.35f;
+        }
+    }
+    {
+        float* d = snd_alloc(SND_CASH, 0.5f);
+        for (int i = 0; i < g_snd[SND_CASH].len; i++) {
+            float t = (float)i / AUDIO_RATE;
+            float k = t < 0.08f ? 0 : 1;
+            float f = k == 0 ? 1318.5f : 1760.0f;
+            float tt = t - k * 0.08f;
+            d[i] = (sinf(t * TAU * f) + 0.5f * sinf(t * TAU * f * 2.01f) + noisef() * 0.15f * expf(-tt * 40)) * expf(-tt * 9) * 0.28f;
+        }
+    }
+    {
+        float* d = snd_alloc(SND_SWOOSH_UI, 0.35f);
+        SVF s = {0, 0};
+        for (int i = 0; i < g_snd[SND_SWOOSH_UI].len; i++) {
+            float t = (float)i / AUDIO_RATE;
+            float env = sinf(PI * t / 0.35f);
+            d[i] = svf_lp(&s, noisef(), 600 + 5000 * (t / 0.35f), 0.5f) * env * 0.35f;
+        }
+    }
     {
         float* d = snd_alloc(SND_CHECKPOINT, 0.35f);
         for (int i = 0; i < g_snd[SND_CHECKPOINT].len; i++) {
@@ -269,7 +356,7 @@ static void synth_sounds() {
 //  One-shot voices
 // ---------------------------------------------------------------------
 struct Voice { int sound; double pos; float vol, pan, pitch; bool active; };
-#define MAX_VOICES 32
+#define MAX_VOICES 48
 static Voice g_voices[MAX_VOICES];
 
 static void voice_start(const AudioEvent& e) {
@@ -703,7 +790,7 @@ static void audio_callback(float* out, int frames) {
         voice_start(g_evq[g_evTail]);
         g_evTail = (g_evTail + 1) % EVQ;
     }
-    float master = g_as.master, sfx = g_as.sfxVol, mus = g_as.musicVol;
+    float master = g_as.master, sfx = g_as.sfxVol, mus = g_as.musicVol, amb = g_as.ambVol;
     for (int i = 0; i < frames; i++) {
         float l = 0, r = 0;
         for (int v = 0; v < MAX_VOICES; v++) {
@@ -721,9 +808,14 @@ static void audio_callback(float* out, int frames) {
         }
         for (int e = 0; e < MAX_ENGINE_VOICES; e++)
             if (g_as.eng[e].active) engine_sample(g_engSynth[e], g_as.eng[e], &l, &r);
-        ambience_sample(&l, &r);
         l *= sfx;
         r *= sfx;
+        {
+            float al = 0, ar = 0;
+            ambience_sample(&al, &ar);
+            l += al * amb;
+            r += ar * amb;
+        }
         g_radioFade += (g_as.radioVol - g_radioFade) * 0.0005f;
         if (g_radioFade > 0.002f || g_as.station != g_radio.station) {
             float ml, mr;
@@ -756,6 +848,7 @@ static void audio_init() {
     memset(&g_as, 0, sizeof(g_as));
     g_as.master = 0.8f;
     g_as.sfxVol = 1.0f;
+    g_as.ambVol = 1.0f;
     g_as.musicVol = 0.75f;
     g_as.station = 0;
     g_audioOk = plat_audio_start(audio_callback, AUDIO_RATE);

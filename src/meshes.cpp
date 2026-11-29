@@ -11,7 +11,7 @@ enum MeshId {
     MESH_PALM_SMALL, MESH_CONE,
     MESH_COUNT_BASE
 };
-static Mesh g_mesh[64];
+static Mesh g_mesh[128];
 
 static inline u32 vcol(u32 hex, int mat) {
     v3 c = hex3(hex);

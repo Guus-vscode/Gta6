@@ -628,5 +628,100 @@ void plat_shutdown() {
     }
 }
 
+// ---------------------------------------------------------------------
+//  Threads, downloads (curl / wget) and self-update
+// ---------------------------------------------------------------------
+#include <sys/wait.h>
+struct ThreadStart { ThreadFn fn; void* arg; };
+static void* plat_thread_entry(void* p) {
+    ThreadStart ts = *(ThreadStart*)p;
+    free(p);
+    ts.fn(ts.arg);
+    return 0;
+}
+bool plat_thread(ThreadFn fn, void* arg) {
+    ThreadStart* ts = (ThreadStart*)malloc(sizeof(ThreadStart));
+    ts->fn = fn;
+    ts->arg = arg;
+    pthread_t t;
+    if (pthread_create(&t, 0, plat_thread_entry, ts) != 0) { free(ts); return false; }
+    pthread_detach(t);
+    return true;
+}
+
+static int run_wait(const char* const* args, const char* path, volatile long long* bytesDone) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) { dup2(devnull, 1); dup2(devnull, 2); }
+        execvp(args[0], (char* const*)args);
+        _exit(127);
+    }
+    for (;;) {
+        int st = 0;
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        if (r < 0) return -1;
+        struct stat sb;
+        if (bytesDone && stat(path, &sb) == 0) *bytesDone = (long long)sb.st_size;
+        usleep(100000);
+    }
+}
+
+bool plat_download(const char* url, const char* path, volatile long long* bytesDone) {
+    unlink(path);
+    const char* curl[] = {"curl", "-fsSL", "--retry", "2", "--max-time", "600", "-H", "Cache-Control: no-cache", "-o", path, url, 0};
+    int r = run_wait(curl, path, bytesDone);
+    if (r != 0) {
+        const char* wget[] = {"wget", "-q", "--no-cache", "-T", "60", "-O", path, url, 0};
+        r = run_wait(wget, path, bytesDone);
+    }
+    struct stat sb;
+    if (r != 0 || stat(path, &sb) != 0 || sb.st_size <= 0) return false;
+    if (bytesDone) *bytesDone = (long long)sb.st_size;
+    return true;
+}
+
+static char g_exePath[1024];
+bool plat_exe_path(char* out, int n) {
+    // cached on first use: after the file is replaced /proc/self/exe reads "... (deleted)"
+    if (!g_exePath[0]) {
+        ssize_t r = readlink("/proc/self/exe", g_exePath, sizeof(g_exePath) - 1);
+        if (r <= 0) return false;
+        g_exePath[r] = 0;
+        char* del = strstr(g_exePath, " (deleted)");
+        if (del) *del = 0;
+    }
+    snprintf(out, n, "%s", g_exePath);
+    return true;
+}
+
+void plat_delete_file(const char* path) { unlink(path); }
+
+bool plat_install_update(const char* newFile) {
+    char exe[1024], old[1100];
+    if (!plat_exe_path(exe, sizeof(exe))) return false;
+    snprintf(old, sizeof(old), "%s.old", exe);
+    chmod(newFile, 0755);
+    unlink(old);
+    if (link(exe, old) != 0) { /* keeping a backup is optional */ }
+    return rename(newFile, exe) == 0;   // atomic; the running process keeps the old inode
+}
+
+static char** g_argvKeep;
+void plat_restart(int argc, char** argv) {
+    (void)argc;
+    char exe[1024];
+    if (!plat_exe_path(exe, sizeof(exe))) return;
+    plat_audio_stop();
+    execv(exe, argv);
+}
+
 int game_main(int argc, char** argv);
-int main(int argc, char** argv) { return game_main(argc, argv); }
+int main(int argc, char** argv) {
+    g_argvKeep = argv;
+    char tmp[1024];
+    plat_exe_path(tmp, sizeof(tmp));   // remember where we were started from
+    return game_main(argc, argv);
+}

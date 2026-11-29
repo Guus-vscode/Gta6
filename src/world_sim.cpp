@@ -11,7 +11,7 @@ static int g_trafficTarget = 26;
 static int g_pedTarget = 55;
 
 static void wanted_crime(int stars, v3 where, float witnessRadius) {
-    if (stars <= 0) return;
+    if (stars <= 0 || !G.settings.police || G.noPolice) return;
     bool seen = witnessRadius >= 999.0f || cop_nearby(where, witnessRadius) || rng_chance(&g_gameRng, 0.35f);
     if (!seen) return;
     wanted_add(stars);
@@ -213,7 +213,8 @@ static void population_update(float dt, v3 center) {
     // ---- spawn traffic ----
     if (g_popTimer <= 0) {
         g_popTimer = 0.25f;
-        int want = g_trafficTarget;
+        static const int trafficBy[3] = {14, 26, 38};
+        int want = trafficBy[clampi(G.settings.traffic, 0, 2)];
         if (G.hours < 5.5f || G.hours > 23.0f) want = want * 2 / 3;
         if (traffic < want) traffic_spawn_one(pp, G.cam.pos, g_camFwdFlat);
         // police units for the wanted level
@@ -234,6 +235,7 @@ static void peds_update(float dt, v3 center) {
         bool vis = point_visible_to_camera(p.ch.pos, G.cam.pos, g_camFwdFlat);
         if (!p.keep && (d > 220.0f || (d > 160.0f && !vis))) { p.active = false; continue; }
         count++;
+        if (ped_is_armed_mode(p)) { armed_ped_update(p, i, dt); continue; }
         ped_update(p, i, dt, G.player.ch.pos);
         // react to a fast vehicle heading at them
         if (p.mode != PED_FLEE && p.ch.state == CS_WALK) {
@@ -254,7 +256,7 @@ static void peds_update(float dt, v3 center) {
             }
         }
         // hit by vehicles
-        if (p.ch.state == CS_WALK || p.ch.state == CS_DANCE) {
+        if ((p.ch.state == CS_WALK || p.ch.state == CS_DANCE) && !p.dead) {
             for (int k = 0; k < MAX_VEHICLES; k++) {
                 Vehicle& v = g_veh[k];
                 if (!v.active) continue;
@@ -272,6 +274,15 @@ static void peds_update(float dt, v3 center) {
                         character_ragdoll(p.ch, vv * 1.1f + V3(0, 3.0f + len(vv) * 0.1f, 0));
                         audio_play_at(SND_PUNCH, cp, 0.9f);
                         v.rb.vel *= 0.97f;
+                        float hitDmg = maxf(0.0f, len(vv) - 4.0f) * 7.0f;
+                        if (hitDmg > 0 && !p.dead) {
+                            p.ch.health -= hitDmg;
+                            if (p.ch.health <= 0) {
+                                p.dead = true;
+                                if (k == G.player.vehicle) { G.st->pedsRunOver++; on_ped_killed(p, -1); }
+                                else on_ped_killed(p, -2);
+                            }
+                        }
                         if (k == G.player.vehicle) wanted_crime(1, cp, 70.0f);
                     } else {
                         v3 hn = norm(V3(dd.x, 0, dd.z));
@@ -285,7 +296,8 @@ static void peds_update(float dt, v3 center) {
     // spawn new peds near the player on sidewalks / beach
     static float spawnT = 0;
     spawnT -= dt;
-    int want = g_pedTarget;
+    static const int pedsBy[3] = {30, 55, 85};
+    int want = pedsBy[clampi(G.settings.peds, 0, 2)];
     if (G.hours < 6.0f || G.hours > 23.5f) want = want / 3;
     if (spawnT <= 0 && count < want && W.pedPoints.count > 0) {
         spawnT = 0.05f;
@@ -306,8 +318,13 @@ static void peds_update(float dt, v3 center) {
             p.beach = terrain_height(sp.x, sp.z) < 4.0f && sp.x > 1280;
             if (p.beach && rng_chance(&g_pedRng, 0.4f)) {
                 // beach goer: swimwear
-                p.ch.look.shirt = p.ch.look.skin;
-                p.ch.look.pants = PASTELS[rng_int(&g_pedRng, 10)];
+                p.ch.look.top = TOP_SWIM;
+                p.ch.look.bottom = BOT_SWIM;
+                p.ch.look.shirt = PASTELS[rng_int(&g_pedRng, 10)];
+                p.ch.look.pants = p.ch.look.female ? p.ch.look.shirt : PASTELS[rng_int(&g_pedRng, 10)];
+                p.ch.look.shoeStyle = SHOE_SANDAL;
+                if (rng_chance(&g_pedRng, 0.3f)) { p.ch.look.hat = HAT_SUN; p.ch.look.hatCol = 0xF2E6C8; }
+                if (rng_chance(&g_pedRng, 0.5f)) p.ch.look.glasses = 1;
             }
             ped_pick_wander_target(p);
             break;
@@ -323,7 +340,10 @@ static void wanted_update(float dt) {
     if (w.flash > 0) w.flash -= dt;
     Player& p = G.player;
     v3 pp = p.vehicle >= 0 ? g_veh[p.vehicle].rb.pos : p.ch.pos;
+    if (!G.settings.police) w.stars = 0;
     if (w.stars <= 0) { w.stars = 0; w.arrestTimer = 0; return; }
+    if (w.stars > G.st->wantedMax) G.st->wantedMax = w.stars;
+    G.st->wantedTime += dt;
     // seen by any cop?
     bool seen = false;
     float seeRange = 90.0f + w.stars * 25.0f;
@@ -529,9 +549,10 @@ static void audio_update(float dt) {
     g_as.radioVol = (G.player.vehicle >= 0 && G.station < 3 && G.mode == GM_PLAY) ? 1.0f : 0.0f;
     if (G.mode == GM_TITLE) g_as.radioVol = 0.85f;
     g_as.station = G.station;
-    g_as.master = G.settings.volume;
+    g_as.master = G.settings.volume * ((G.settings.muteUnfocused && !g_in.focused) ? 0.0f : 1.0f);
     g_as.musicVol = G.settings.music;
-    g_as.sfxVol = (G.mode == GM_PLAY || G.mode == GM_WASTED) ? 1.0f : 0.35f;
+    g_as.sfxVol = G.settings.sfx * ((G.mode == GM_PLAY || G.mode == GM_WASTED) ? 1.0f : 0.35f);
+    g_as.ambVol = G.settings.ambience * ((G.mode == GM_PLAY || G.mode == GM_WASTED || G.mode == GM_TITLE) ? 1.0f : 0.35f);
     g_as.underwater = camPos.y < wave_height(camPos.x, camPos.z) - 0.2f ? 1.0f : 0.0f;
     g_as.slowmo = G.timeScale < 0.9f ? 1.0f : 0.0f;
     (void)dt;

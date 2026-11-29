@@ -5,6 +5,9 @@
 // =====================================================================
 
 static void wanted_crime(int stars, v3 where, float witnessRadius);
+static void ped_damage(int idx, float dmg, v3 dir, int shooter, bool head);
+static void player_damage(float dmg, v3 from);
+static int g_blame;
 
 static float camera_yaw_forward(v3* fwd, v3* right) {
     float y = G.cam.yaw;
@@ -15,20 +18,10 @@ static float camera_yaw_forward(v3* fwd, v3* right) {
 
 static void player_spawn(v3 pos, float yaw) {
     Player& p = G.player;
-    Look look;
-    look.skin = 0xE0AC69;
-    look.hair = 0x1A1110;
-    look.shirt = 0xFF4F9A;   // signature hot pink shirt
-    look.pants = 0xEDE4D0;
-    look.shoes = 0xF2F2F2;
-    look.height = 1.0f;
-    look.bulk = 1.05f;
-    look.hairStyle = 0;
-    character_init(p.ch, pos, yaw, look);
+    character_init(p.ch, pos, yaw, hero_look(G.hero));
     p.vehicle = -1;
     p.ch.health = 100;
-    p.weapon = 1;
-    p.ammo = 120;
+    p.ch.weapon = p.weapon;
     p.invuln = 2.0f;
     G.cam.yaw = yaw;
     G.cam.pitch = -0.2f;
@@ -56,6 +49,7 @@ static int nearest_enterable_vehicle(v3 p, float maxDist) {
 static void player_enter_vehicle(int vi) {
     Player& p = G.player;
     Vehicle& v = g_veh[vi];
+    if (!v.persistent) G.st->carsStolen++;
     if (v.driver > 0) {
         // carjack: throw the driver out
         int pi = ped_alloc();
@@ -90,6 +84,7 @@ static void player_enter_vehicle(int vi) {
     else msg_sub(d.name, 2.0f);
     G.cam.autoTimer = 2.0f;
     G.stationTimer = 3.0f;
+    if (!G.settings.radioAuto) G.station = 3;
 }
 
 static void player_exit_vehicle(bool force = false) {
@@ -149,14 +144,14 @@ static void player_vehicle_controls(float dt) {
             if (keyp(KEY_R) || padp(PAD_B)) vehicle_flip_upright(v);
         }
     } else if (d.cls == VC_HELI) {
-        v.inPitch = in_axis(KEY_S, KEY_W, ly);
+        v.inPitch = in_axis(KEY_S, KEY_W, ly) * (G.settings.invertFlight ? -1.0f : 1.0f);
         v.inRoll = in_axis(KEY_A, KEY_D, lx);
         v.inYaw = in_axis(KEY_Q, KEY_E, (padd(PAD_RB) ? 1.0f : 0.0f) - (padd(PAD_LB) ? 1.0f : 0.0f));
         float up = (key(KEY_LSHIFT) || key(KEY_SPACE) ? 1.0f : 0.0f) - (key(KEY_LCTRL) || key(KEY_C) ? 1.0f : 0.0f);
         if (g_in.pad && fabsf(rt - lt) > fabsf(up)) up = rt - lt;
         v.inLift = up;
     } else if (d.cls == VC_PLANE) {
-        v.inPitch = in_axis(KEY_S, KEY_W, ly);
+        v.inPitch = in_axis(KEY_S, KEY_W, ly) * (G.settings.invertFlight ? -1.0f : 1.0f);
         v.inRoll = in_axis(KEY_A, KEY_D, lx);
         v.inYaw = in_axis(KEY_Q, KEY_E, (padd(PAD_RB) ? 1.0f : 0.0f) - (padd(PAD_LB) ? 1.0f : 0.0f));
         float up = (key(KEY_LSHIFT) ? 1.0f : 0.0f) - (key(KEY_LCTRL) ? 1.0f : 0.0f);
@@ -208,7 +203,11 @@ static void explosion_at(v3 p, float radius, float power) {
         if (!pd.active || pd.ch.state == CS_IN_VEHICLE) continue;
         v3 d = pd.ch.pos - p;
         float dd = len(d);
-        if (dd < radius) character_ragdoll(pd.ch, norm(d + V3(0, 1.0f, 0)) * (radius - dd) * 1.5f);
+        if (dd < radius) {
+            float dmg = (radius - dd) / radius * 160.0f;
+            ped_damage(i, dmg, norm(d + V3(0, 1.0f, 0)), g_blame, false);
+            if (!pd.dead || pd.ch.state != CS_RAGDOLL) character_ragdoll(pd.ch, norm(d + V3(0, 1.0f, 0)) * (radius - dd) * 1.5f);
+        }
         else if (dd < radius * 5) ped_flee_from(pd, p, 10.0f);
     }
     for (int i = 0; i < W.props.count; i++)
@@ -218,11 +217,12 @@ static void explosion_at(v3 p, float radius, float power) {
         v3 d = pl.ch.pos - p;
         float dd = len(d);
         if (dd < radius) {
-            pl.ch.health -= (radius - dd) / radius * 70.0f;
+            player_damage((radius - dd) / radius * 90.0f, p);
             character_ragdoll(pl.ch, norm(d + V3(0, 1.5f, 0)) * (radius - dd) * 1.3f);
         }
     }
-    wanted_crime(1, p, 120.0f);
+    if (g_blame == -1) wanted_crime(1, p, 120.0f);
+    g_blame = -2;
 }
 
 static void projectiles_update(float dt) {
@@ -230,6 +230,36 @@ static void projectiles_update(float dt) {
         Projectile& pr = g_proj[i];
         if (!pr.active) continue;
         pr.life -= dt;
+        if (pr.kind == 1) {
+            // grenade: bounce around, explode when the fuse runs out
+            pr.v.y -= GRAVITY * dt;
+            v3 np = pr.p + pr.v * dt;
+            RayHit h;
+            v3 d = np - pr.p;
+            float L = len(d);
+            if (L > 1e-4f && world_raycast(pr.p, d / L, L + 0.06f, &h, COLF_PROP)) {
+                np = h.p + h.n * 0.07f;
+                pr.v = (pr.v - h.n * (2.0f * dot(pr.v, h.n))) * 0.4f;
+                if (len(pr.v) > 2.0f) audio_play_at(SND_BOUNCE, np, 0.6f, 10.0f);
+            }
+            float g = world_ground(np + V3(0, 0.5f, 0), 0.5f);
+            if (np.y < g + 0.06f) {
+                np.y = g + 0.06f;
+                if (pr.v.y < -2.0f) audio_play_at(SND_BOUNCE, np, 0.6f, 10.0f);
+                pr.v.y = fabsf(pr.v.y) * 0.35f;
+                pr.v.x *= 0.7f; pr.v.z *= 0.7f;
+            }
+            pr.p = np;
+            if (pr.life <= 0) {
+                pr.active = false;
+                g_blame = pr.owner;
+                explosion_at(pr.p, 8.0f, 12.0f);
+                continue;
+            }
+            dyn_add(MESH_WEAP0 + WP_GRENADE, inst_make(pr.p, qaxis(norm(V3(1, 0.3f, 0.2f)), pr.life * 9.0f), V3(1.3f, 1.3f, 1.3f), V4(1, 1, 1, 1), V4(0, 0, 0, 0)));
+            if (fmodf(pr.life, 0.5f) < 0.08f) sprite_add(pr.p + V3(0, 0.1f, 0), 0.25f, V4(3, 0.3f, 0.2f, 1), 2);
+            continue;
+        }
         v3 np = pr.p + pr.v * dt;
         pr.v.y -= 2.0f * dt;
         // smoke trail
@@ -247,75 +277,13 @@ static void projectiles_update(float dt) {
         }
         if (boom || pr.life <= 0) {
             pr.active = false;
+            if (g_blame == -2) g_blame = pr.owner >= 0 && pr.owner == G.player.vehicle ? -1 : -2;
             explosion_at(bp, 9.0f, 14.0f);
             continue;
         }
         pr.p = np;
         sprite_add(pr.p, 0.9f, V4(3.0f, 1.6f, 0.6f, 1.0f), 2);
     }
-}
-
-// hitscan shot from origin along dir
-static void fire_bullet(v3 origin, v3 dir, float range, float damage, bool byPlayer) {
-    RayHit hit;
-    float best = range;
-    bool any = world_raycast(origin, dir, range, &hit, COLF_PROP);
-    if (any) best = hit.t;
-    int hitPed = -1, hitVeh = -1;
-    for (int i = 0; i < MAX_PEDS; i++) {
-        Ped& p = g_peds[i];
-        if (!p.active || p.ch.state == CS_IN_VEHICLE) continue;
-        for (int s = 0; s < 2; s++) {
-            v3 c = p.ch.pos + V3(0, s == 0 ? 0.6f : 1.35f, 0);
-            v3 oc = c - origin;
-            float t = dot(oc, dir);
-            if (t < 0 || t > best) continue;
-            if (len2(oc - dir * t) < 0.35f * 0.35f) { best = t; hitPed = i; hitVeh = -1; }
-        }
-    }
-    for (int i = 0; i < MAX_VEHICLES; i++) {
-        Vehicle& v = g_veh[i];
-        if (!v.active || (byPlayer && i == G.player.vehicle)) continue;
-        const VehicleDef& d = vdef(&v);
-        if (dist2(v.rb.pos, origin + dir * clampf(dot(v.rb.pos - origin, dir), 0, best)) > sqr(len(d.halfExt) + 1)) continue;
-        for (int s = 0; s < d.nSph; s++) {
-            v3 c = rb_local_to_world(&v.rb, V3(d.sph[s].x, d.sph[s].y, d.sph[s].z));
-            v3 oc = c - origin;
-            float t = dot(oc, dir);
-            if (t < 0 || t > best) continue;
-            if (len2(oc - dir * t) < d.sph[s].w * d.sph[s].w) { best = t; hitVeh = i; hitPed = -1; }
-        }
-    }
-    v3 hp = origin + dir * best;
-    // tracer
-    for (int k = 1; k < 6; k++) {
-        float t = best * k / 6.0f;
-        sprite_add(origin + dir * t, 0.08f, V4(3, 2.4f, 1.2f, 0.6f), 2);
-    }
-    if (hitPed >= 0) {
-        Ped& p = g_peds[hitPed];
-        character_ragdoll(p.ch, dir * 6.0f + V3(0, 2, 0));
-        p.ch.health -= damage;
-        if (byPlayer) {
-            G.hitMarker = 0.25f;
-            wanted_crime(p.cop ? 2 : 1, p.ch.pos, p.cop ? 1000.0f : 60.0f);
-        }
-    } else if (hitVeh >= 0) {
-        Vehicle& v = g_veh[hitVeh];
-        vehicle_damage(v, damage * 3.0f);
-        v.sleeping = false;
-        for (int k = 0; k < 6; k++) spawn_spark(hp, rng_unit(&g_prng) * 4.0f - dir * 3.0f);
-        if (byPlayer) {
-            G.hitMarker = 0.25f;
-            if (v.type == VT_POLICE) wanted_crime(1, v.rb.pos, 1000.0f);
-        }
-    } else if (any) {
-        for (int k = 0; k < 5; k++) spawn_spark(hp, rng_unit(&g_prng) * 3.0f + hit.n * 2.0f);
-        spawn_smoke(hp, hit.n, 0.4f, 0.8f, V3(0.7f, 0.65f, 0.6f), 0.4f);
-    }
-    // nearby peds panic
-    for (int i = 0; i < MAX_PEDS; i++)
-        if (g_peds[i].active && dist2(g_peds[i].ch.pos, origin) < 45.0f * 45.0f) ped_flee_from(g_peds[i], origin, 12.0f);
 }
 
 // --- on foot ------------------------------------------------------------
@@ -378,7 +346,7 @@ static void player_update_on_foot(float dt) {
     float ws = water_surface_at(c.pos.x, c.pos.z);
     // hysteresis: once swimming, stay afloat until the water gets shallow
     bool inWater = ws > ground + 1.0f && c.pos.y < (c.state == CS_SWIM ? ws + 0.4f : ws - 0.9f);
-    p.aiming = (g_in.mdown[1] || (g_in.pad && g_in.lt > 0.5f)) && p.weapon == 1 && c.state == CS_WALK && !inWater;
+    if (inWater || c.state != CS_WALK) p.aiming = false;
 
     if (c.state == CS_PARACHUTE) {
         c.vel.y = approach_exp(c.vel.y, my < -0.5f ? -10.0f : -6.0f, 3.0f, dt);
@@ -480,68 +448,12 @@ static void player_update_on_foot(float dt) {
     }
 }
 
-static void player_weapons(float dt) {
-    Player& p = G.player;
-    p.shootCd -= dt;
-    bool fire = g_in.mdown[0] || (g_in.pad && g_in.rt > 0.5f);
-    bool firePressed = g_in.mpressed[0] || (g_in.pad && g_in.rt > 0.5f && p.shootCd <= -0.1f);
-    if (p.vehicle >= 0) {
-        Vehicle& v = g_veh[p.vehicle];
-        const VehicleDef& d = vdef(&v);
-        if ((d.cls == VC_HELI || v.type == VT_JET) && fire && p.shootCd <= 0) {
-            p.shootCd = 0.55f;
-            v3 f = qforward(v.rb.rot);
-            v3 side = qright(v.rb.rot) * (rng_chance(&g_prng, 0.5f) ? 1.6f : -1.6f);
-            v3 origin = v.rb.pos + side + f * 3.0f - qup(v.rb.rot) * 0.6f;
-            v3 aimDir = f;
-            if (d.cls == VC_HELI) {
-                // aim where the camera looks
-                v3 cf = norm(G.cam.target - G.cam.pos);
-                aimDir = norm(lerp(f, cf, 0.7f));
-            }
-            fire_rocket(origin, aimDir, v.rb.vel, p.vehicle);
-        }
-        return;
-    }
-    if (p.ch.state != CS_WALK) return;
-    if (p.weapon == 1 && p.aiming && firePressed && p.shootCd <= 0 && p.ammo > 0) {
-        p.shootCd = 0.22f;
-        p.ammo--;
-        v3 cf = norm(G.cam.target - G.cam.pos);
-        // ray from the camera through the crosshair, find the aim point, then shoot from the hand
-        RayHit h;
-        v3 aimPt = G.cam.pos + cf * 200.0f;
-        if (world_raycast(G.cam.pos + cf * 2.0f, cf, 200.0f, &h, COLF_PROP)) aimPt = h.p;
-        v3 hand = p.ch.pos + V3(0, 1.45f, 0) + qrot(qyaw(p.ch.yaw), V3(0.3f, 0, -0.5f));
-        v3 dir = norm(aimPt - hand);
-        dir = norm(dir + rng_unit(&g_prng) * 0.008f);
-        fire_bullet(hand, dir, 220.0f, 35.0f, true);
-        sprite_add(hand + dir * 0.4f, 0.5f, V4(5, 3, 1, 1), 2);
-        audio_play_2d(SND_GUNSHOT, 0.7f, 0, rng_range(&g_prng, 0.95f, 1.05f));
-        G.cam.shake = maxf(G.cam.shake, 0.08f);
-    } else if (!p.aiming && g_in.mpressed[0] && p.punchCd <= 0) {
-        p.punchCd = 0.45f;
-        v3 f = V3(-sinf(p.ch.yaw), 0, -cosf(p.ch.yaw));
-        for (int i = 0; i < MAX_PEDS; i++) {
-            Ped& pd = g_peds[i];
-            if (!pd.active || pd.ch.state == CS_IN_VEHICLE) continue;
-            v3 d = pd.ch.pos - p.ch.pos;
-            if (len(d) < 1.8f && dot(norm(d), f) > 0.5f) {
-                character_ragdoll(pd.ch, f * 5.0f + V3(0, 2.5f, 0));
-                audio_play_at(SND_PUNCH, pd.ch.pos, 1.0f);
-                wanted_crime(pd.cop ? 1 : 0, pd.ch.pos, pd.cop ? 1000.0f : 25.0f);
-                break;
-            }
-        }
-    }
-    p.punchCd -= dt;
-}
-
 // --- camera ---------------------------------------------------------------
 static void camera_update(float dt) {
     CameraState& cam = G.cam;
     Player& p = G.player;
-    float sens = 0.0024f * G.settings.mouseSens;
+    float sens = 0.0024f * G.settings.mouseSens * (p.aiming ? G.settings.aimSens : 1.0f);
+    if (p.aiming && p.weapon == WP_SNIPER) sens *= 0.35f;
     float mdx = g_in.mdx, mdy = g_in.mdy * (G.settings.invertY ? -1.0f : 1.0f);
     float rx = g_in.pad ? deadzone(g_in.rx) : 0, ry = g_in.pad ? deadzone(g_in.ry) : 0;
     bool moved = fabsf(mdx) + fabsf(mdy) > 0.5f || fabsf(rx) + fabsf(ry) > 0.05f;
@@ -570,7 +482,7 @@ static void camera_update(float dt) {
         float vehYaw = atan2f(-f.x, -f.z);
         bool air = d.cls == VC_HELI || d.cls == VC_PLANE;
         // follow the direction of travel when moving backwards slowly? keep heading
-        if (cam.autoTimer > 1.0f && (speed > 3.0f || air)) {
+        if (G.settings.autoCenter && cam.autoTimer > 1.0f && (speed > 3.0f || air)) {
             float rate = air ? 2.5f : 3.0f;
             cam.yaw += wrap_angle(vehYaw - cam.yaw) * saturate(dt * rate);
             float tp = d.cls == VC_PLANE ? asinf(clampf(f.y, -1, 1)) - 0.12f : -0.16f;
@@ -595,7 +507,8 @@ static void camera_update(float dt) {
         Character& c = p.ch;
         pivot = c.pos + V3(0, c.state == CS_SWIM ? 0.9f : 1.55f, 0);
         if (c.state == CS_RAGDOLL) pivot = c.pos + V3(0, 1.0f, 0);
-        dist = p.aiming ? 2.2f : (cam.mode == 1 ? 6.5f : 4.3f);
+        static const float footDist[3] = {3.2f, 4.3f, 5.8f};
+        dist = p.aiming ? 2.2f : (cam.mode == 1 ? 6.5f : footDist[clampi(G.settings.camDist, 0, 2)]);
         vel = c.vel;
         if (c.state == CS_PARACHUTE) dist = 9.0f;
         if (p.aiming) {
@@ -625,7 +538,7 @@ static void camera_update(float dt) {
     cam.target = pivot + dir * 20.0f;
     // shake
     if (cam.shake > 0) {
-        cam.pos += rng_unit(&g_prng) * cam.shake * 0.3f;
+        cam.pos += rng_unit(&g_prng) * cam.shake * 0.3f * G.settings.camShake;
         cam.shake = maxf(0.0f, cam.shake - dt * 2.5f);
     }
     float fovTarget = G.settings.fov + fovBoost - (p.aiming ? 18.0f : 0.0f);

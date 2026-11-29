@@ -91,6 +91,7 @@ struct Vehicle {
     int aiLane;
     v3 aiGoal;
     float aiHornT;
+    bool copsOut;        // police officers already got out
 };
 
 #define MAX_VEHICLES 120

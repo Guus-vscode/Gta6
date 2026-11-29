@@ -5,7 +5,7 @@
 //  per frame into instance batches.
 // =====================================================================
 
-#define MAX_MESHES 64
+#define MAX_MESHES 128
 #define SHADOW_RES 2048
 
 struct SpriteInst {
@@ -32,6 +32,9 @@ struct RenderParams {
     bool shadows;
     float resScale;
     float lightPollution;
+    float bloom;          // bloom strength multiplier
+    float grain;
+    bool fxaa;
 };
 
 struct Renderer {
@@ -413,8 +416,8 @@ static void render_scene(const RenderParams& rp) {
     glUseProgram(R.composite.prog);
     tex_bind(0, R.hdr.color);
     tex_bind(1, R.bloom[0].color);
-    set_v4(R.composite, "uPost", V4(R.exposure, 0.065f, 1.12f, 0.55f));
-    set_v4(R.composite, "uPost2", V4(rp.underwater, rp.damageFlash, rp.speedFx, 0.006f));
+    set_v4(R.composite, "uPost", V4(R.exposure, 0.065f * rp.bloom, 1.12f, 0.55f));
+    set_v4(R.composite, "uPost2", V4(rp.underwater, rp.damageFlash, rp.speedFx, rp.grain));
     set_v4(R.composite, "uTint", V4(0, 0, 0, 0));
     draw_fullscreen();
 
@@ -423,6 +426,7 @@ static void render_scene(const RenderParams& rp) {
     glUseProgram(R.fxaa.prog);
     tex_bind(0, R.ldr.color);
     set_v2(R.fxaa, "uTexel", 1.0f / R.ldr.w, 1.0f / R.ldr.h);
+    set_f(R.fxaa, "uFxaaOn", rp.fxaa ? 1.0f : 0.0f);
     draw_fullscreen();
     glBindVertexArray(0);
 }

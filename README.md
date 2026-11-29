@@ -24,6 +24,14 @@ Je hoeft **niets te installeren**: geen Java, geen .NET, geen runtime. Het spel 
 
 **Linux:** `bin/neonpalms-linux` (werkt op x86-64 met X11 of XWayland).
 
+### Automatische updates
+
+Net als een game-launcher kijkt het spel bij elke start op GitHub of er een nieuwere versie is
+(`bin/version.txt`). Is die er, dan downloadt het spel de nieuwe `.exe` (je ziet de voortgang op het
+titelscherm), controleert het bestand met een SHA-256-vingerafdruk, vervangt de oude versie en start
+zichzelf opnieuw op. Je hoeft dus maar één keer te downloaden. Uitzetten of handmatig zoeken kan via
+**Esc → Settings → Updates**.
+
 ### Zelf bouwen (de compiler komt automatisch mee)
 
 | Systeem | Wat te doen |
