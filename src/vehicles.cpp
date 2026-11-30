@@ -100,6 +100,7 @@ struct Vehicle {
     int busLast;         // city bus: last stop served (-1 none)
     bool mission;        // belongs to the running mission: never cleaned up
     int blink;           // turn indicator: -1 left, 0 off, 1 right, 2 hazards
+    bool aiHold;         // AI wants to stand still: the brake holds instead of reversing
 };
 
 #define MAX_VEHICLES 120
@@ -447,8 +448,8 @@ static void build_car_body(MeshBuilder* b, const CarShape& s, int type) {
     if (type == VT_MUSCLE) {
         // hood scoop + racing stripes
         mb_box(b, V3(0, s.h1 + 0.06f, nz + s.hoodLen * 0.5f), V3(0.28f, 0.06f, 0.4f), dark);
-        mb_box(b, V3(-0.18f, s.h1 + 0.006f, (nz + tz) * 0.5f), V3(0.08f, 0.005f, hl - 0.05f), vcol(0xF4F4F4, MAT_PAINT));
-        mb_box(b, V3(0.18f, s.h1 + 0.006f, (nz + tz) * 0.5f), V3(0.08f, 0.005f, hl - 0.05f), vcol(0xF4F4F4, MAT_PAINT));
+        mb_box(b, V3(-0.18f, s.h1 + 0.006f, (nz + tz) * 0.5f), V3(0.08f, 0.005f, hl - 0.05f), vcol(0xF4F4F4, MAT_PAINT2));
+        mb_box(b, V3(0.18f, s.h1 + 0.006f, (nz + tz) * 0.5f), V3(0.08f, 0.005f, hl - 0.05f), vcol(0xF4F4F4, MAT_PAINT2));
         mb_box(b, V3(-hw + 0.25f, s.h0 + 0.18f, tz + 0.08f), V3(0.06f, 0.05f, 0.08f), chrome);
         mb_box(b, V3(hw - 0.25f, s.h0 + 0.18f, tz + 0.08f), V3(0.06f, 0.05f, 0.08f), chrome);
     }
@@ -523,7 +524,7 @@ static void build_vehicle_meshes() {
 
     // ---- boat (origin at waterline-ish, y=0 = keel bottom) ----
     {
-        u32 hull = vcol(0xF4F4F4, MAT_PAINT), stripe = vcol(0xFFFFFF, MAT_PAINT);
+        u32 hull = vcol(0xF4F4F4, MAT_PAINT), stripe = vcol(0xFFFFFF, MAT_PAINT2);
         u32 deck = vcol(0xC9B08A, MAT_WOOD), dark = vcol(0x202022, MAT_PLAIN);
         float hw = 1.15f;
         // V-hull: bottom keel line narrow
@@ -668,7 +669,7 @@ static void build_vehicle_meshes() {
 
     // ---- city bus (y = 0 at the ground, front at -z, doors on the right/+x) ----
     {
-        u32 paint = vcol(0xFFFFFF, MAT_PAINT), white = vcol(0xF2F2F2, MAT_PAINT);
+        u32 paint = vcol(0xFFFFFF, MAT_PAINT), white = vcol(0xF2F2F2, MAT_PAINT2);
         u32 glass = vcol(0x5E7F92, MAT_GLASS), dark = vcol(0x1C1C1E, MAT_PLAIN), grey = vcol(0x9AA0A6, MAT_METAL);
         float hw = 1.25f, hl = 5.8f;
         mb_box(&b, V3(0, 0.84f, 0), V3(hw, 0.44f, hl), paint);                 // lower body
@@ -878,7 +879,7 @@ static void car_forces(Vehicle& v, float dt) {
         if (throttle > 0.05f) {
             if (speedF < -1.0f) brakeAmt = throttle; else drive = throttle;
         } else if (brake > 0.05f) {
-            if (speedF > 1.0f) brakeAmt = brake; else drive = -brake * 0.55f;
+            if (speedF > 1.0f || (v.aiHold && v.driver != 0)) brakeAmt = brake; else drive = -brake * 0.55f;
         }
     } else {
         brakeAmt = brake;
@@ -1420,6 +1421,7 @@ static void vehicle_render(const Vehicle& v, float alpha, bool night) {
     else if (v.blink == 2) flags |= 32;
     if (d.cls == VC_PLANE || d.cls == VC_HELI) flags |= 4;  // nav lights blink
     if (v.wrecked) flags = 0;
+    else flags |= 64;   // tint only the paint
     dyn_add(MESH_VEH0 + v.type, inst_make(bodyPos, rot, V3(1, 1, 1), V4(col, 1), V4(0, 0, 0, (float)flags)));
     // wheels
     for (int i = 0; i < d.nWheels; i++) {

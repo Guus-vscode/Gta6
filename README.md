@@ -112,6 +112,9 @@ statistieken en instellingen · **F1** besturing · **F11** volledig scherm · *
 - **Straatleven**: winkels met gestreepte luifels en neonletters, caféterrasjes waar mensen koffie drinken, kletsen en op hun
   telefoon kijken, en bushokjes waar mensen wachten. Stadsbussen rijden vaste lijnen, stoppen bij de haltes en laten mensen
   in- en uitstappen. Als het gaat regenen gaan de paraplu's open, lopen mensen sneller en raken strand en bankjes leeg.
+  Hondenuitlaters met hun hond aan de lijn, ouderen met een wandelstok, en voorbijgangers die even op een terras of bankje
+  gaan zitten. Mensen kijken je na als je langsloopt. 's Avonds branden kaarsjes en lichtslingers op de terrassen.
+  Auto's en bussen gebruiken hun richtingaanwijzers.
 - **Kleding**: drie Sunset Threads-winkels met shirts, jasjes, hoodies, bloemenhemden, pakken, broeken, schoenen, petten,
   zonnebrillen en kapsels.
 - **Een eiland van 4 × 4 km**: downtown met wolkenkrabbers, een strandboulevard met art-deco hotels en neon, buitenwijken,

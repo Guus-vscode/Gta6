@@ -223,6 +223,8 @@ static void build_cafe(MeshBuilder* b) {
     mb_cylinder(b, V3(0, 0.745f, 0), 0.025f, 0.02f, 0.11f, 7, vcol(0xF4F4F4, MAT_PLAIN), true, true);
     mb_sphere(b, V3(0, 0.88f, 0), V3(0.035f, 0.03f, 0.035f), 6, 4, vcol(0xE8304A, MAT_FOLIAGE));
     mb_box(b, V3(-0.2f, 0.79f, 0.08f), V3(0.006f, 0.045f, 0.06f), vcol(0x1E1E1E, MAT_PLAIN));
+    // candle in a glass that glows in the evening
+    mb_cylinder(b, V3(0.13f, 0.745f, -0.06f), 0.03f, 0.028f, 0.055f, 8, vcol(0xFFB860, MAT_LIGHT), true, true);
 }
 
 // bus shelter: open towards -z (the road), glass back and sides, a bench and a lit ad

@@ -752,6 +752,22 @@ static int crowd_new_ped(v3 pos, float yaw, int district, int* actOut) {
     p.home = pos;
     p.beach = district == DIST_BEACH;
     p.sitCool = rng_range(&g_crowdRng, 5, 40);
+    // older people: grey hair, slower, some with a walking cane
+    float elderChance = district == DIST_SUBURB ? 0.16f : district == DIST_BEACH ? 0.12f : district == DIST_MIDTOWN ? 0.1f : district == DIST_DOWNTOWN ? 0.05f : 0.06f;
+    if (act != ACT_JOG && act != ACT_WORK && rng_chance(&g_crowdRng, elderChance)) {
+        Character& c = p.ch;
+        static const u32 GREYS[] = {0xBDBDBD, 0xD8D8D8, 0xEDEDED, 0x9E9E9E, 0x6E6E6E};
+        c.look.hair = GREYS[rng_int(&g_crowdRng, ARRAY_COUNT(GREYS))];
+        if (!c.look.female && rng_chance(&g_crowdRng, 0.3f)) c.look.hairStyle = HAIR_BALD;
+        else if (c.look.hairStyle == HAIR_AFRO || c.look.hairStyle == HAIR_PONY) c.look.hairStyle = c.look.female ? HAIR_BOB : HAIR_SHORT;
+        if (c.look.hat == HAT_CAP && rng_chance(&g_crowdRng, 0.6f)) c.look.hat = HAT_SUN;
+        c.look.bulk = maxf(c.look.bulk, 1.0f) * rng_range(&g_crowdRng, 1.0f, 1.12f);
+        c.look.height *= 0.97f;
+        if (c.look.top == TOP_TANK || c.look.top == TOP_SWIM) c.look.top = TOP_SHIRT;
+        c.elder = rng_chance(&g_crowdRng, 0.35f) ? 2 : 1;
+        if (c.elder == 2 && (c.held == HELD_COFFEE || c.held == HELD_SURFBOARD)) c.held = HELD_NONE;
+        p.speed *= 0.68f;
+    }
     // some people walk their dog
     float dogChance = district == DIST_SUBURB ? 0.16f : district == DIST_BEACH ? 0.09f : district == DIST_MIDTOWN ? 0.07f : district == DIST_DOWNTOWN ? 0.03f : 0.0f;
     if ((act == ACT_SIDEWALK || act == ACT_WANDER) && held != HELD_SURFBOARD && held != HELD_SUITCASE && rng_chance(&g_crowdRng, dogChance)) {

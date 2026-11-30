@@ -48,6 +48,7 @@ enum Material {
     MAT_TRAFFIC = 24,   // traffic light bulb (state computed on GPU from time)
     MAT_BLINK_L = 25,   // left indicator: blinks when params.w has bit 8 (or 32 = hazards)
     MAT_BLINK_R = 26,   // right indicator: bit 16 (or 32)
+    MAT_PAINT2 = 27,    // glossy paint that keeps its own colour (stripes, roofs)
 };
 
 static inline Inst inst_make(v3 p, quat q, v3 s, v4 tint, v4 params) {

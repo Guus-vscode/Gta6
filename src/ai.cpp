@@ -75,7 +75,8 @@ static void ai_choose_next(Vehicle& v, v3 goal, bool towardGoal) {
             int cdir = c.a == node ? 1 : -1;
             v3 tOut;
             edge_point(c, minf(2.0f, c.length), cdir, &tOut);
-            float dd = dot(tIn, tOut) + (c.grid ? 0.3f : 0.0f) + (c.lanes >= 2 ? 0.2f : 0.0f);
+            // straight on is best; a wide left turn beats a tight right turn for a 12 m bus
+            float dd = dot(tIn, tOut) + (c.grid ? 0.3f : 0.0f) + (c.lanes >= 2 ? 0.2f : 0.0f) - 0.6f * maxf(0.0f, dot(tOut, V3(-tIn.z, 0, tIn.x)));
             if (dd > bestDot) { bestDot = dd; pick = cands[k]; }
         }
     }
@@ -275,7 +276,8 @@ static void ai_drive_traffic(Vehicle& v, int vi, float dt, bool police, v3 goal)
     float err = targetSpeed - speed;
     v.inThrottle = clampf(err * 0.35f, 0, 1);
     v.inBrake = clampf(-err * 0.3f, 0, 1);
-    if (targetSpeed < 0.3f && speed < 0.5f) { v.inThrottle = 0; v.inBrake = 1.0f; }
+    v.aiHold = false;
+    if (targetSpeed < 0.3f && speed < 0.5f) { v.inThrottle = 0; v.inBrake = 1.0f; v.aiHold = true; }
     v.inHandbrake = 0;
     // stuck handling
     if (targetSpeed > 3.0f && fabsf(speed) < 0.8f) v.aiStuck += dt; else v.aiStuck = maxf(0, v.aiStuck - dt * 2);
@@ -288,6 +290,7 @@ static void ai_drive_traffic(Vehicle& v, int vi, float dt, bool police, v3 goal)
         v.inThrottle = 0;
         v.inBrake = 0.8f;
         v.inSteer = -v.inSteer;
+        v.aiHold = false;
     }
     if (obst < 1.0f && speed < 1.0f) v.aiHornT += dt; else v.aiHornT = 0;
     v.inHorn = v.aiHornT > 2.5f && fmodf(v.aiHornT, 3.0f) < 0.6f;
@@ -331,6 +334,7 @@ static float ai_obstacle_speed(Vehicle& v, v3 fwd, float speed, int self) {
 // direct chase steering (police close to the target / off-road)
 static void ai_drive_direct(Vehicle& v, v3 target, v3 targetVel, float maxSpeed) {
     RigidBody& b = v.rb;
+    v.aiHold = false;
     v3 fwd = qforward(b.rot);
     float speed = dot(b.vel, fwd);
     float dist = dist_xz(b.pos, target);

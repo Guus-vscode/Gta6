@@ -25,6 +25,20 @@ struct Options {
 static Options g_opt;
 static int g_deathCount;   // for the bot audit
 
+// test switches: --flag BUS (or the environment variable NP_BUS); --flag CAT=3 gives a value
+static const char* g_testFlags[8];
+static int g_nTestFlags;
+static const char* test_flag(const char* name) {
+    for (int i = 0; i < g_nTestFlags; i++) {
+        size_t n = strlen(name);
+        if (!strncmp(g_testFlags[i], name, n) && (g_testFlags[i][n] == 0 || g_testFlags[i][n] == '='))
+            return g_testFlags[i][n] == '=' ? g_testFlags[i] + n + 1 : "1";
+    }
+    char env[32];
+    snprintf(env, sizeof(env), "NP_%s", name);
+    return getenv(env);
+}
+
 static void parse_options(int argc, char** argv, Options* o) {
     memset(o, 0, sizeof(*o));
     o->hours = -1;
@@ -43,6 +57,7 @@ static void parse_options(int argc, char** argv, Options* o) {
         else if (!strcmp(argv[i], "--weather") && i + 1 < argc) o->weather = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--report") && i + 1 < argc) o->report = argv[++i];
         else if (!strcmp(argv[i], "--area") && i + 1 < argc) { sscanf(argv[++i], "%f,%f", &o->area.x, &o->area.z); o->haveArea = true; }
+        else if (!strcmp(argv[i], "--flag") && i + 1 < argc) { if (g_nTestFlags < 8) g_testFlags[g_nTestFlags++] = argv[++i]; else ++i; }
         else if (!strcmp(argv[i], "--cam") && i + 1 < argc) {
             float yawDeg = 0, pitchDeg = 0;
             sscanf(argv[++i], "%f,%f,%f,%f,%f", &o->camPos.x, &o->camPos.y, &o->camPos.z, &yawDeg, &pitchDeg);
@@ -832,7 +847,7 @@ static void test_scenario(float dt) {
             g_in.mdown[1] = 1;
             g_in.mdown[0] = fmodf(g_testT, 1.2f) < 0.6f;
         }
-        if (getenv("NP_WHEEL") && g_testT > 2.5f) { g_in.down[KEY_TAB] = 1; g_in.mdx = 30; g_in.mdy = 10; }
+        if (test_flag("WHEEL") && g_testT > 2.5f) { g_in.down[KEY_TAB] = 1; g_in.mdx = 30; g_in.mdy = 10; }
         if (g_testT > 7.0f && g_testT < 7.05f) { select_weapon(WP_GRENADE); }
         if (g_testT > 7.3f && g_testT < 7.35f) { g_in.mpressed[0] = 1; }
         if (g_testT > 8.0f && g_testT < 8.05f) select_weapon(WP_RIFLE);
@@ -859,7 +874,7 @@ static void test_scenario(float dt) {
         static bool placed = false;
         if (!placed) {
             placed = true;
-            int want = getenv("NP_BUS") ? PROP_SHELTER : PROP_CAFE;
+            int want = test_flag("BUS") ? PROP_SHELTER : PROP_CAFE;
             int best = -1;
             float bd = 1e18f;
             for (int i = 0; i < W.props.count; i++) {
@@ -879,7 +894,7 @@ static void test_scenario(float dt) {
         }
         // bus stop test: two people wait at this stop, then a bus comes along
         static bool waitersPlaced = false;
-        if (getenv("NP_BUS") && !waitersPlaced && g_testT > 2.0f && g_testProp >= 0) {
+        if (test_flag("BUS") && !waitersPlaced && g_testT > 2.0f && g_testProp >= 0) {
             waitersPlaced = true;
             int n = 0;
             for (int si = 0; si < g_spots.count && n < 3; si++) {
@@ -896,7 +911,7 @@ static void test_scenario(float dt) {
         }
         // bus stop test: send a bus along once people are waiting
         static bool busSent = false;
-        if (getenv("NP_BUS") && !busSent && g_testT > 4.0f && g_testProp >= 0) {
+        if (test_flag("BUS") && !busSent && g_testT > 4.0f && g_testProp >= 0) {
             busSent = true;
             for (int i = 0; i < W.busStops.count; i++) {
                 const BusStop& bs = W.busStops[i];
@@ -937,6 +952,28 @@ static void test_scenario(float dt) {
         // generic area bot: stand somewhere and let the camera circle
         static bool placed = false;
         if (!placed && g_opt.haveArea) { placed = true; p.ch.pos = ground_at(g_opt.area.x, g_opt.area.z); p.ch.pos.y += 0.05f; }
+        // dog check: a dog walker strolls past, and one sits at a cafe if there is one
+        static bool dogPlaced = false;
+        if (test_flag("DOG") && !dogPlaced && g_testT > 1.0f) {
+            dogPlaced = true;
+            for (int k = 0; k < 2; k++) {
+                v3 sp = onto_sidewalk(p.ch.pos + V3(k ? -7.0f : 6.0f, 0, k ? 5.0f : 3.0f));
+                sp.y = world_ground(sp + V3(0, 2, 0), 3.0f);
+                int act;
+                int pi = crowd_new_ped(sp, 0, DIST_SUBURB, &act);
+                if (pi < 0) break;
+                Ped& q = g_peds[pi];
+                q.dog = true;
+                q.dogCol = k ? 0x1A1A1A : 0xD9A441;
+                q.dogCol2 = k ? 0xF2EEE6 : 0xD9A441;
+                q.dogSize = k ? 0.75f : 1.15f;
+                q.dogEars = (u8)k;
+                q.dogPos = sp + V3(0.6f, 0, -1.0f);
+                q.act = ACT_SIDEWALK;
+                if (k == 1) { q.act = ACT_WAIT; q.ch.pose = POSE_PHONE; q.ch.held = HELD_PHONE; q.actT = 60; }
+                else if (!start_sidewalk_nav(q)) { q.act = ACT_WANDER; ped_pick_wander_target(q); }
+            }
+        }
         p.ch.vel = V3(0, 0, 0);
     } else if (!strcmp(t, "bike") || !strcmp(t, "convertible") || !strcmp(t, "jet") || !strcmp(t, "muscle")) {
         if (p.vehicle < 0) {
@@ -988,10 +1025,10 @@ static void test_scenario(float dt) {
         if (!made) {
             made = true;
             v3 base = ground_at(1300, 60);
-            static const int types[5] = {VT_MUSCLE, VT_CONVERT, VT_SUPER, VT_BIKE, VT_SPORTS};
-            static const u32 cols[5] = {0xD9661F, 0x8FD4F5, 0xF0B400, 0xE65AA0, 0x1E4EC8};
-            for (int i = 0; i < 5; i++) {
-                v3 pos = base + V3(0, 0, -12.0f + i * 5.0f);
+            static const int types[7] = {VT_POLICE, VT_MUSCLE, VT_CONVERT, VT_SUPER, VT_BIKE, VT_SPORTS, VT_TAXI};
+            static const u32 cols[7] = {0, 0xD9661F, 0x8FD4F5, 0xF0B400, 0xE65AA0, 0x1E4EC8, 0};
+            for (int i = 0; i < 7; i++) {
+                v3 pos = base + V3(0, 0, -17.0f + i * 4.8f);
                 pos.y = world_ground(pos + V3(0, 5, 0), 5.0f) + 0.1f;
                 int vi = vehicle_spawn(types[i], pos, PI * 0.5f, cols[i]);
                 if (vi >= 0) { g_veh[vi].persistent = true; g_veh[vi].ai = AI_PARKED; }
@@ -1071,7 +1108,7 @@ static void test_scenario(float dt) {
     } else if (!strcmp(t, "title")) {
         G.mode = GM_TITLE;
     } else if (!strcmp(t, "pause")) {
-        if (g_testT < 0.05f) { pause_open(TAB_SETTINGS); g_menu.cat = getenv("NP_CAT") ? atoi(getenv("NP_CAT")) : CAT_GRAPHICS; g_menu.focus = 1; g_menu.item = 1; }
+        if (g_testT < 0.05f) { pause_open(TAB_SETTINGS); g_menu.cat = test_flag("CAT") ? atoi(test_flag("CAT")) : CAT_GRAPHICS; g_menu.focus = 1; g_menu.item = 1; }
     } else if (!strcmp(t, "map")) {
         if (g_testT < 0.05f) { G.mode = GM_MAP; G.mapZoom = 1; G.mapCenter = V2(0, 0); G.hasWaypoint = true; G.waypoint = V3(500, 0, 300); }
     } else if (!strcmp(t, "phone")) {
@@ -1174,6 +1211,25 @@ static void test_scenario(float dt) {
 
 static void test_camera_override() {
     if (!g_opt.test) return;
+    if (!strcmp(g_opt.test, "area") && test_flag("DOG")) {
+        // look at the nearest dog walker
+        int best = -1;
+        float bd = 1e9f;
+        for (int i = 0; i < MAX_PEDS; i++) {
+            const Ped& q = g_peds[i];
+            if (!q.active || !q.dog) continue;
+            float d = dist2(q.dogPos, G.player.ch.pos);
+            if (d < bd) { bd = d; best = i; }
+        }
+        if (best >= 0) {
+            const Ped& q = g_peds[best];
+            v3 side = qrot(qyaw(q.ch.yaw), V3(-3.2f, 1.5f, -1.2f));
+            G.cam.pos = q.dogPos + side;
+            G.cam.target = lerp(q.dogPos, q.ch.pos, 0.35f) + V3(0, 0.5f, 0);
+            G.cam.fov = 55;
+            return;
+        }
+    }
     if (!strcmp(g_opt.test, "view") && g_opt.haveCam) {
         G.cam.pos = g_opt.camPos;
         v3 f = V3(-sinf(g_opt.camYaw) * cosf(g_opt.camPitch), sinf(g_opt.camPitch), -cosf(g_opt.camYaw) * cosf(g_opt.camPitch));
@@ -1206,7 +1262,7 @@ static void test_camera_override() {
         v3 c = G.player.ch.pos;
         G.cam.pos = c + V3(-25, 14, 40);
         G.cam.target = c + V3(25, 0, -10);
-        if (getenv("NP_CLOSE")) {
+        if (test_flag("CLOSE")) {
             // look at the nearest towel with somebody on it
             float bd = 1e9f; v3 best = c;
             for (int i = 0; i < g_spots.count; i++) {
@@ -1222,33 +1278,14 @@ static void test_camera_override() {
         G.cam.fov = 60;
         return;
     }
-    if (!strcmp(g_opt.test, "area") && getenv("NP_DOG")) {
-        // look at the nearest dog walker
-        int best = -1;
-        float bd = 1e9f;
-        for (int i = 0; i < MAX_PEDS; i++) {
-            const Ped& q = g_peds[i];
-            if (!q.active || !q.dog) continue;
-            float d = dist2(q.dogPos, G.player.ch.pos);
-            if (d < bd) { bd = d; best = i; }
-        }
-        if (best >= 0) {
-            const Ped& q = g_peds[best];
-            v3 side = qrot(qyaw(q.ch.yaw), V3(-3.2f, 1.5f, -1.2f));
-            G.cam.pos = q.dogPos + side;
-            G.cam.target = lerp(q.dogPos, q.ch.pos, 0.35f) + V3(0, 0.5f, 0);
-            G.cam.fov = 55;
-            return;
-        }
-    }
     if (!strcmp(g_opt.test, "streetlife") && g_testProp >= 0) {
         const Prop& pr = W.props[g_testProp];
         quat q = qyaw(pr.yaw);
         bool bus = pr.type == PROP_SHELTER;
-        v3 off = bus ? V3(3.0f, 1.9f, -6.5f) : V3(4.2f, 2.1f, 3.2f);
-        if (getenv("NP_FAR")) off = off * 2.6f;
+        v3 off = bus ? V3(-12.0f, 3.2f, -15.0f) : V3(4.2f, 2.1f, 3.2f);
+        if (test_flag("FAR")) off = off * 2.6f;
         G.cam.pos = pr.p + qrot(q, off);
-        G.cam.target = pr.p + V3(0, bus ? 1.1f : 0.75f, 0) + qrot(q, bus ? V3(0, 0, 0) : V3(0, 0, -1.2f));
+        G.cam.target = pr.p + V3(0, bus ? 1.3f : 0.75f, 0) + qrot(q, bus ? V3(2.0f, 0, -2.5f) : V3(0, 0, -1.2f));
         G.cam.fov = 55;
         return;
     }
@@ -1262,8 +1299,8 @@ static void test_camera_override() {
     if (!strcmp(g_opt.test, "lineup")) {
         v3 c = G.player.ch.pos + V3(-0.75f, 1.2f, -4.0f);
         G.cam.pos = c + V3(0, 0.2f, -4.2f);
-        if (getenv("NP_CLOSE")) { c = G.player.ch.pos + V3(-1.5f, 1.55f, -4.0f); G.cam.pos = c + V3(-1.0f, 0.1f, -1.6f); G.cam.target = c; G.cam.fov = 50; return; }
-        if (getenv("NP_TOPDOWN")) { G.cam.pos = c + V3(0.01f, 7.0f, 0.0f); }
+        if (test_flag("CLOSE")) { c = G.player.ch.pos + V3(-1.5f, 1.55f, -4.0f); G.cam.pos = c + V3(-1.0f, 0.1f, -1.6f); G.cam.target = c; G.cam.fov = 50; return; }
+        if (test_flag("TOPDOWN")) { G.cam.pos = c + V3(0.01f, 7.0f, 0.0f); }
         G.cam.target = c;
         G.cam.fov = 55;
         return;

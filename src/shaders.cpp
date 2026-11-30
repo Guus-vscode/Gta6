@@ -395,7 +395,10 @@ void main() {
     vLocalN = aNormal;
     vScale = scale;
     vWP = wp.xyz;
-    vColor = vec4(aColor.rgb * iTint.rgb, iTint.a);
+    // vehicles (flag 64): only the paintwork takes the body colour, not glass, lights or trim
+    bool paintOnly = (int(iParams.w + 0.5) & 64) != 0;
+    vec3 tint = (paintOnly && int(matV) != 5) ? vec3(1.0) : iTint.rgb;
+    vColor = vec4(aColor.rgb * tint, iTint.a);
     vUV = aUV;
     vParams = iParams;
     vMat = mat;
@@ -525,7 +528,7 @@ void main() {
         specStr = 0.05;
     } else if (mat == 4) {
         emissive += base * max(vParams.w, 1.0) * 2.0;
-    } else if (mat == 5) {
+    } else if (mat == 5 || mat == 27) {
         specStr = 0.9; gloss = 90.0; refl = 0.18;
     } else if (mat == 6) {
         vec2 t = fract(vWP.xz / 1.5);

@@ -2048,6 +2048,16 @@ static void gen_shopfronts(Rng* rng) {
         // cafe terrace: under the awning, or with parasols in front of hotels
         float pc = sf.hotel ? 0.55f : (awning ? 0.38f : 0.0f);
         if (!rng_chance(rng, pc)) continue;
+        if (awning) {
+            // a string of warm bulbs along the front of the awning
+            float yb = top + 3.55f - 0.55f - 0.34f;
+            v3 front = sf.p + sf.out * 1.9f;
+            for (float x = -w * 0.5f + 0.4f; x <= w * 0.5f - 0.4f; x += 0.9f) {
+                v3 bp = front + along * x;
+                float sag = 0.06f * sinf((x + w * 0.5f) / 0.9f * PI);
+                add_static(SS_SPHERE, V3(bp.x, yb - fabsf(sag), bp.z), qidentity(), V3(0.045f, 0.06f, 0.045f), 0xFFD9A0, MAT_LIGHT);
+            }
+        }
         int n = clampi((int)(w / 2.5f), 1, 4);
         float yawT = atan2f(along.x, along.z);     // chairs side by side along the wall
         u32 parasol = AWNING_COLS[rng_int(rng, ARRAY_COUNT(AWNING_COLS))];

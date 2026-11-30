@@ -1,6 +1,6 @@
 #!/bin/bash
 # =====================================================================
-#  NEON PALMS bot tour: 30 automated bots, each plays one area or part
+#  NEON PALMS bot tour: 34 automated bots, each plays one area or part
 #  of the game, records problems (crashes, NaNs, things falling through
 #  the world, people inside buildings or standing on the road, stuck
 #  traffic, GL errors, missions that do not finish) and takes a
@@ -48,6 +48,10 @@ BOTS=(
 "28_menu_settings|--test pause --time 12 --frames 30"
 "29_menu_story|--test story --time 12 --frames 30"
 "30_title_screen|--test title --time 17 --frames 120"
+"31_cafe_terrace|--test streetlife --time 15 --frames 600 --flag FAR"
+"32_bus_stop|--test streetlife --time 9 --frames 930 --flag BUS"
+"33_rain_umbrellas|--test area --area 512,-60 --time 13 --weather 2 --frames 420"
+"34_dog_walkers|--test area --area 380,780 --time 16 --frames 420 --flag DOG"
 )
 
 run_bot() {

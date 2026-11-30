@@ -60,7 +60,7 @@ struct Character {
     u8 pose;         // Pose
     u8 held;         // Held item
     u8 heldCol;      // palette index for held items
-    u8 pad1;
+    u8 elder;        // older person: stoops a little, shorter steps, may use a cane
     float poseT;     // animation clock for gestures
     float headYaw;   // head turned left/right relative to the body (looks at the player)
 };
@@ -190,6 +190,7 @@ static void character_render(const Character& c, float timeNow) {
     float headPitch = 0;
     if (c.state == CS_WALK || c.state == CS_AIR) {
         float amp = minf(spd, 1.0f) * 0.55f + maxf(spd - 1.0f, 0.0f) * 0.35f;
+        if (c.elder) amp *= 0.72f;
         hipA = sinf(ph) * amp;
         hipB = -hipA;
         kneeA = maxf(0.0f, -sinf(ph + 0.9f)) * amp * 1.6f + 0.05f;
@@ -198,7 +199,7 @@ static void character_render(const Character& c, float timeNow) {
         armB = -armA;
         elbowA = elbowB = 0.2f + amp * 0.7f;
         bob = fabsf(cosf(ph)) * amp * 0.06f - amp * 0.02f;
-        torsoPitch = spd > 1.2f ? 0.16f : 0.03f * spd;
+        torsoPitch = (spd > 1.2f ? 0.16f : 0.03f * spd) + (c.elder ? 0.13f : 0.0f);
         torsoTwist = sinf(ph) * amp * 0.12f;
         torsoRoll = cosf(ph) * amp * (fem ? 0.07f : 0.035f);   // weight shifts from foot to foot
         if (spd < 0.05f) {
@@ -594,6 +595,15 @@ static void character_render(const Character& c, float timeNow) {
             default: break;
         }
     }
+    // walking cane in the right hand
+    if (c.elder == 2 && upright && !showGun && c.held != HELD_UMBRELLA) {
+        float sw = sinf(ph) * minf(spd, 1.0f) * 0.12f;
+        haR = shR + V3(0.06f, -0.5f * s, -0.12f - sw);
+        elR = ik_two_bone(shR, haR, upL, loL, V3(0.8f, -0.3f, 0.2f));
+        v3 tip = V3(haR.x + 0.04f, 0.0f, haR.z - 0.12f - sw * 0.6f);
+        add_seg(root, haR + V3(0, 0.04f, 0), tip, 0.013f, 0x3B2A1E, MAT_WOOD);
+        add_seg(root, haR + V3(-0.04f, 0.05f, 0.0f), haR + V3(0.03f, 0.05f, 0.0f), 0.014f, 0x3B2A1E, MAT_WOOD);
+    }
     // seated: hands on the cafe table with a sip now and then, or texting
     if (c.state == CS_SIT && c.pose != POSE_SIT_GROUND && !showGun) {
         float pt = c.poseT;
@@ -916,7 +926,7 @@ static void ped_update(Ped& p, int idx, float dt, v3 playerPos) {
     } else if (p.mode == PED_FLEE) {
         dir = norm(flat(c.pos - p.threat));
         if (len2(dir) < 0.01f) dir = V3(1, 0, 0);
-        wantSpeed = 5.2f;
+        wantSpeed = c.elder ? 3.0f : 5.2f;
         if (p.timer <= 0) { p.mode = PED_WANDER; p.timer = 0; }
     } else if (p.mode == PED_IDLE) {
         wantSpeed = 0;
