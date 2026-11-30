@@ -8,7 +8,7 @@ enum MeshId {
     MESH_PALM, MESH_PALM_FAR, MESH_BROAD, MESH_BROAD_FAR, MESH_PINE, MESH_PINE_FAR,
     MESH_BUSH, MESH_BUSH_FAR, MESH_MANGROVE, MESH_MANGROVE_FAR,
     MESH_LAMP, MESH_TRAFFIC, MESH_HYDRANT, MESH_BENCH, MESH_BIN, MESH_UMBRELLA, MESH_LOUNGER,
-    MESH_PALM_SMALL, MESH_CONE,
+    MESH_PALM_SMALL, MESH_CONE, MESH_CAFE, MESH_SHELTER, MESH_BUSSIGN, MESH_AWNING_A, MESH_AWNING_B,
     MESH_COUNT_BASE
 };
 static Mesh g_mesh[128];
@@ -195,6 +195,101 @@ static void build_cone(MeshBuilder* b) {
     mb_cylinder(b, V3(0, 0.3f, 0), 0.115f, 0.09f, 0.12f, 8, vcol(0xF0F0F0, MAT_PLAIN), false, true);
 }
 
+// cafe set: round bistro table with two chairs facing each other along z
+static void build_cafe(MeshBuilder* b) {
+    u32 metal = vcol(0x262626, MAT_METAL);
+    u32 top = vcol(0xEDE9E1, MAT_PLAIN);
+    u32 rattan = vcol(0xB07E50, MAT_WOOD);
+    u32 weave = vcol(0x8C5E36, MAT_WOOD);
+    mb_cylinder(b, V3(0, 0.71f, 0), 0.38f, 0.38f, 0.035f, 16, top, true, true);
+    mb_cylinder(b, V3(0, 0.03f, 0), 0.03f, 0.03f, 0.68f, 6, metal, false, false);
+    mb_cylinder(b, V3(0, 0, 0), 0.25f, 0.21f, 0.03f, 12, metal, true, true);
+    for (int k = -1; k <= 1; k += 2) {
+        float z = k * 0.66f;
+        mb_box(b, V3(0, 0.455f, z), V3(0.21f, 0.025f, 0.2f), rattan);
+        mb_box(b, V3(0, 0.43f, z), V3(0.2f, 0.01f, 0.19f), weave);
+        for (int lx = -1; lx <= 1; lx += 2)
+            for (int lz = -1; lz <= 1; lz += 2)
+                mb_box(b, V3(lx * 0.18f, 0.215f, z + lz * 0.17f), V3(0.014f, 0.215f, 0.014f), metal);
+        float bz = z + k * 0.2f;
+        mb_box(b, V3(0, 0.74f, bz), V3(0.2f, 0.13f, 0.018f), rattan);
+        mb_box(b, V3(0, 0.6f, bz), V3(0.19f, 0.012f, 0.012f), metal);
+        for (int lx = -1; lx <= 1; lx += 2) mb_box(b, V3(lx * 0.19f, 0.66f, bz), V3(0.014f, 0.2f, 0.014f), metal);
+    }
+    // water glasses, a little vase with a flower and a menu card
+    u32 glass = vcol(0xCFE8F0, MAT_GLASS);
+    mb_cylinder(b, V3(0.16f, 0.745f, 0.14f), 0.03f, 0.033f, 0.1f, 8, glass, true, false);
+    mb_cylinder(b, V3(-0.16f, 0.745f, -0.14f), 0.03f, 0.033f, 0.1f, 8, glass, true, false);
+    mb_cylinder(b, V3(0, 0.745f, 0), 0.025f, 0.02f, 0.11f, 7, vcol(0xF4F4F4, MAT_PLAIN), true, true);
+    mb_sphere(b, V3(0, 0.88f, 0), V3(0.035f, 0.03f, 0.035f), 6, 4, vcol(0xE8304A, MAT_FOLIAGE));
+    mb_box(b, V3(-0.2f, 0.79f, 0.08f), V3(0.006f, 0.045f, 0.06f), vcol(0x1E1E1E, MAT_PLAIN));
+}
+
+// bus shelter: open towards -z (the road), glass back and sides, a bench and a lit ad
+static void build_shelter(MeshBuilder* b) {
+    u32 frame = vcol(0x353A3F, MAT_METAL);
+    u32 glass = vcol(0xB4D2DE, MAT_GLASS);
+    u32 seat = vcol(0x9AA3A8, MAT_METAL);
+    float L = 1.8f;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        mb_box(b, V3(sx * L, 1.2f, 0.62f), V3(0.045f, 1.2f, 0.045f), frame);
+        mb_box(b, V3(sx * L, 1.2f, -0.55f), V3(0.045f, 1.2f, 0.045f), frame);
+    }
+    mb_box(b, V3(0, 2.45f, 0.02f), V3(L + 0.18f, 0.06f, 0.8f), frame);
+    mb_box(b, V3(0, 2.38f, -0.74f), V3(L + 0.18f, 0.03f, 0.05f), vcol(0x1F5FAF, MAT_PAINT));
+    mb_box(b, V3(0, 1.32f, 0.62f), V3(L - 0.05f, 0.92f, 0.012f), glass);
+    mb_box(b, V3(0, 0.36f, 0.62f), V3(L - 0.05f, 0.04f, 0.02f), frame);
+    mb_box(b, V3(-L, 1.32f, 0.04f), V3(0.012f, 0.92f, 0.54f), glass);
+    // advertising panel on the +x side, lit at night
+    mb_box(b, V3(L, 1.3f, 0.04f), V3(0.06f, 0.95f, 0.56f), frame);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        mb_box(b, V3(L + sd * 0.062f, 1.62f, 0.04f), V3(0.004f, 0.5f, 0.5f), vcol(0xFF4F9A, MAT_LIGHT));
+        mb_box(b, V3(L + sd * 0.062f, 0.85f, 0.04f), V3(0.004f, 0.28f, 0.5f), vcol(0x22D8E8, MAT_LIGHT));
+        mb_box(b, V3(L + sd * 0.066f, 1.55f, 0.04f), V3(0.004f, 0.12f, 0.34f), vcol(0xFFF4E0, MAT_LIGHT));
+    }
+    mb_box(b, V3(0, 0.46f, 0.4f), V3(1.25f, 0.03f, 0.17f), seat);
+    mb_box(b, V3(-1.05f, 0.22f, 0.45f), V3(0.03f, 0.22f, 0.1f), frame);
+    mb_box(b, V3(1.05f, 0.22f, 0.45f), V3(0.03f, 0.22f, 0.1f), frame);
+    // route map on the back glass
+    mb_box(b, V3(-0.95f, 1.5f, 0.6f), V3(0.36f, 0.26f, 0.008f), vcol(0xF5F5F5, MAT_PLAIN));
+    mb_box(b, V3(-0.95f, 1.5f, 0.59f), V3(0.3f, 0.015f, 0.006f), vcol(0x1F5FAF, MAT_PLAIN));
+    mb_box(b, V3(-0.95f, 1.6f, 0.59f), V3(0.25f, 0.012f, 0.006f), vcol(0xE8304A, MAT_PLAIN));
+}
+
+// shop awning, 1 m wide (scaled to the shop front), 1.9 m deep, sloping down
+// from the wall (z = 0) with a front valance. Two meshes with alternating
+// stripes: A is tinted with the shop colour, B with white (or the same colour).
+static void build_awning(MeshBuilder* b, int parity) {
+    const int N = 14;
+    const float D = 1.9f, drop = 0.55f, t = 0.035f, val = 0.3f;
+    u32 c = vcol(0xFFFFFF, MAT_CLOTH);
+    for (int i = parity; i < N; i += 2) {
+        float x0 = -0.5f + (float)i / N, x1 = x0 + 1.0f / N;
+        v3 q[8] = {
+            V3(x0, -t, 0), V3(x1, -t, 0), V3(x1, -drop - t, D), V3(x0, -drop - t, D),
+            V3(x0, 0, 0), V3(x1, 0, 0), V3(x1, -drop, D), V3(x0, -drop, D),
+        };
+        mb_hexa(b, q, c);
+        mb_box(b, V3((x0 + x1) * 0.5f, -drop - val * 0.5f, D), V3(0.5f / N, val * 0.5f, 0.012f), c);
+    }
+    if (parity == 0) {
+        // metal rod along the front and two side arms
+        u32 m = vcol(0x2A2A2A, MAT_METAL);
+        mb_box(b, V3(0, -drop - 0.02f, D - 0.03f), V3(0.5f, 0.012f, 0.012f), m);
+        mb_box(b, V3(0, -0.05f, 0.02f), V3(0.5f, 0.03f, 0.02f), m);
+    }
+}
+
+// bus stop sign at the curb
+static void build_bussign(MeshBuilder* b) {
+    mb_cylinder(b, V3(0, 0, 0), 0.04f, 0.04f, 2.75f, 6, vcol(0x8A9096, MAT_METAL), false, true);
+    mb_box(b, V3(0, 2.5f, 0), V3(0.02f, 0.22f, 0.3f), vcol(0x1F5FAF, MAT_PAINT));
+    mb_box(b, V3(0, 2.52f, 0), V3(0.026f, 0.11f, 0.2f), vcol(0xF2F2F2, MAT_PLAIN));
+    mb_box(b, V3(0, 2.52f, 0), V3(0.03f, 0.05f, 0.12f), vcol(0x1F5FAF, MAT_PLAIN));
+    mb_box(b, V3(0, 1.75f, 0), V3(0.05f, 0.2f, 0.14f), vcol(0xF2C200, MAT_PAINT));
+    mb_box(b, V3(0, 1.75f, 0), V3(0.056f, 0.16f, 0.1f), vcol(0xF8F8F8, MAT_PLAIN));
+}
+
 static void meshes_init() {
     MeshBuilder b;
     mb_reset(&b);
@@ -296,5 +391,20 @@ static void meshes_init() {
     mb_reset(&b);
     build_cone(&b);
     g_mesh[MESH_CONE] = mb_build(&b);
+    mb_reset(&b);
+    build_cafe(&b);
+    g_mesh[MESH_CAFE] = mb_build(&b);
+    mb_reset(&b);
+    build_shelter(&b);
+    g_mesh[MESH_SHELTER] = mb_build(&b);
+    mb_reset(&b);
+    build_bussign(&b);
+    g_mesh[MESH_BUSSIGN] = mb_build(&b);
+    mb_reset(&b);
+    build_awning(&b, 0);
+    g_mesh[MESH_AWNING_A] = mb_build(&b);
+    mb_reset(&b);
+    build_awning(&b, 1);
+    g_mesh[MESH_AWNING_B] = mb_build(&b);
     mb_free(&b);
 }

@@ -59,6 +59,28 @@ static v3 snap_to_road(v3 p, float* yawOut) {
     return p;
 }
 
+// a point on a city street between dmin and dmax meters away (for chases)
+static v3 city_road_near(v3 from, float dmin, float dmax, float* yawOut) {
+    int best = -1;
+    float bestScore = 1e9f;
+    float mid = (dmin + dmax) * 0.5f;
+    for (int i = 0; i < W.nodes.count; i++) {
+        const RoadNode& n = W.nodes[i];
+        if (!n.grid || n.nEdge < 2) continue;
+        float d = dist_xz(n.p, from);
+        if (d < dmin || d > dmax) continue;
+        float score = fabsf(d - mid) + hash_float(hash_u32((u32)i)) * 30.0f;
+        if (score < bestScore) { bestScore = score; best = i; }
+    }
+    if (best < 0) return snap_to_road(from + V3(dmin, 0, 0), yawOut);
+    // halfway along one of its streets, not in the middle of the crossing
+    const RoadNode& n = W.nodes[best];
+    const RoadEdge& e = W.edges[n.edge[0]];
+    int o = e.a == best ? e.b : e.a;
+    v3 p = lerp(n.p, W.nodes[o].p, 0.4f);
+    return snap_to_road(p, yawOut);
+}
+
 static void story_places_init() {
     // Lou's Shack: on the sand near the start promenade
     v3 best = V3(1340, 0, 60);
@@ -262,6 +284,7 @@ static void mission_fail(const char* why) {
 static void mission_cleanup() {
     for (int i = 0; i < 8; i++) {
         int v = g_m.veh[i];
+        if (v >= 0 && v < MAX_VEHICLES && g_veh[v].active) g_veh[v].mission = false;
         if (v >= 0 && v < MAX_VEHICLES && g_veh[v].active && v != G.player.vehicle) {
             g_veh[v].persistent = false;
             if (g_veh[v].ai >= AI_RACER || g_veh[v].driver > 0) { g_veh[v].ai = AI_PANIC; }
@@ -301,7 +324,7 @@ static int track_ped(int pi) {
 }
 static int track_veh(int slot, int vi) {
     if (slot >= 0 && slot < 8) g_m.veh[slot] = vi;
-    if (vi >= 0) g_veh[vi].persistent = true;
+    if (vi >= 0) { g_veh[vi].persistent = true; g_veh[vi].mission = true; }
     return vi;
 }
 
@@ -607,7 +630,7 @@ static void m_paper_trail(float dt) {
             if (cutscene_active()) break;
             m.state = MS_RUN;
             float yaw = 0;
-            v3 cp = snap_to_road(SP.highway, &yaw);
+            v3 cp = city_road_near(player_pos(), 150.0f, 240.0f, &yaw);
             int c = vehicle_spawn(VT_SEDAN, cp, yaw, 0x111111);
             track_veh(1, c);
             if (c >= 0) { g_veh[c].ai = AI_PANIC; g_veh[c].driver = 1; g_veh[c].health = 900; }

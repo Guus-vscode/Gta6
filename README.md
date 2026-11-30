@@ -109,12 +109,15 @@ statistieken en instellingen · **F1** besturing · **F11** volledig scherm · *
 - **Een levend eiland**: zonnebaders op handdoeken, zwemmers, volleybal op het strand, kantoormensen met koffie in downtown,
   havenwerkers met helmen, joggers, reizigers met koffers, feestgangers 's nachts. Voetgangers lopen over de stoep en steken
   over bij het zebrapad als het licht op groen springt, auto's stoppen voor ze.
+- **Straatleven**: winkels met gestreepte luifels en neonletters, caféterrasjes waar mensen koffie drinken, kletsen en op hun
+  telefoon kijken, en bushokjes waar mensen wachten. Stadsbussen rijden vaste lijnen, stoppen bij de haltes en laten mensen
+  in- en uitstappen. Als het gaat regenen gaan de paraplu's open, lopen mensen sneller en raken strand en bankjes leeg.
 - **Kleding**: drie Sunset Threads-winkels met shirts, jasjes, hoodies, bloemenhemden, pakken, broeken, schoenen, petten,
   zonnebrillen en kapsels.
 - **Een eiland van 4 × 4 km**: downtown met wolkenkrabbers, een strandboulevard met art-deco hotels en neon, buitenwijken,
   een haven, een vliegveld, een berg met observatorium, mangrovemoeras, een vuurtoren en een pier met reuzenrad.
 - **Voertuigen**: auto's met vering, bandengrip, driften en schade, een muscle car, een cabrio, een supercar, een motor die
-  de bocht in helt, vliegtuigen, een straaljager, helikopters en speedboten op echte golven.
+  de bocht in helt, een stadsbus, vliegtuigen, een straaljager, helikopters en speedboten op echte golven.
 - **Politie** met 5 sterren, getuigen die de politie bellen, achtervolgingen, een helikopter met zoeklicht en arrestaties.
 - **Menu's**: een pauzemenu met tabbladen (kaart, verhaal, statistieken, instellingen, spel) en ongeveer 50 instellingen
   voor beeld, graphics, geluid, besturing, camera, gameplay en HUD. Een draaiende minimap met GPS-route.

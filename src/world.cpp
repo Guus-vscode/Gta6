@@ -88,8 +88,13 @@ struct Collider {
 
 enum PropType {
     PROP_LAMP, PROP_TRAFFIC, PROP_HYDRANT, PROP_BENCH, PROP_BIN, PROP_UMBRELLA, PROP_LOUNGER,
-    PROP_PALM_SMALL, PROP_BUSH, PROP_CONE, PROP_TYPE_COUNT
+    PROP_PALM_SMALL, PROP_BUSH, PROP_CONE, PROP_CAFE, PROP_SHELTER, PROP_BUSSIGN, PROP_TYPE_COUNT
 };
+// props drawn with their own vertex colours (no tint)
+static inline bool prop_untinted(int t) {
+    return t == PROP_LAMP || t == PROP_TRAFFIC || t == PROP_PALM_SMALL || t == PROP_BUSH || t == PROP_CONE ||
+           t == PROP_CAFE || t == PROP_SHELTER || t == PROP_BUSSIGN;
+}
 struct Prop {
     int type;
     v3 p;
@@ -120,10 +125,16 @@ enum StaticSetId {
     SS_BOX, SS_PRISM, SS_CYL, SS_SPHERE, SS_WEDGE,
     SS_TREE0,                       // + TreeType
     SS_PROP0 = SS_TREE0 + TREE_TYPE_COUNT,   // + PropType
-    SS_COUNT = SS_PROP0 + PROP_TYPE_COUNT
+    SS_AWNING_A = SS_PROP0 + PROP_TYPE_COUNT,  // shop awnings (two stripe colours)
+    SS_AWNING_B,
+    SS_COUNT
 };
 
 struct Ramp { v3 p; float yaw; float len, width, height; };
+// street-facing ground floor of a building (for awnings and cafe terraces)
+struct ShopFront { v3 p; v3 out; float width; int district; bool hotel; };
+// bus stop on a grid street: s along a->b, side of the street (+1 = right of a->b)
+struct BusStop { int edge; float s; int side; int shelter; v3 p; };
 struct Helipad { v3 p; };
 struct Landmark { v3 p; const char* name; };
 
@@ -158,6 +169,8 @@ struct World {
     Array<v4> neonLights;      // xyz + packed color index
     Array<Landmark> landmarks;
     Array<v3> pedPoints;       // spawn points on sidewalks/beach
+    Array<ShopFront> shopFronts;
+    Array<BusStop> busStops;
     v3 lighthouseTop;
     v3 ferrisCenter;
     v3 radioTowerTop;
@@ -1062,11 +1075,21 @@ static int add_prop(int type, v3 p, float yaw, u32 color) {
         case PROP_PALM_SMALL: r = 0.2f; h = 4.0f; break;
         case PROP_BUSH: r = 0.0f; h = 0.0f; break;
         case PROP_CONE: r = 0.2f; h = 0.7f; break;
+        case PROP_CAFE: r = 0.42f; h = 0.8f; break;
+        case PROP_SHELTER: r = 0.0f; h = 0.0f; break;
+        case PROP_BUSSIGN: r = 0.1f; h = 2.8f; break;
     }
     pr.collider = r > 0 ? add_cyl_collider(p, r, h, COLF_PROP, idx) : -1;
+    if (type == PROP_SHELTER) {
+        // solid glass walls (not knocked over): back and both sides
+        quat q = qyaw(yaw);
+        add_box_collider(p + qrot(q, V3(0, 1.3f, 0.62f)), V3(1.85f, 1.1f, 0.06f), q, 0);
+        add_box_collider(p + qrot(q, V3(-1.8f, 1.3f, 0.04f)), V3(0.06f, 1.1f, 0.6f), q, 0);
+        add_box_collider(p + qrot(q, V3(1.8f, 1.3f, 0.04f)), V3(0.08f, 1.1f, 0.6f), q, 0);
+    }
     W.props.push(pr);
     v3 c = hex3(color);
-    if (type == PROP_LAMP || type == PROP_TRAFFIC || type == PROP_PALM_SMALL || type == PROP_BUSH || type == PROP_CONE) c = V3(1, 1, 1);
+    if (prop_untinted(type)) c = V3(1, 1, 1);
     StaticInst si;
     si.in = inst_make(p, qyaw(yaw), V3(1, 1, 1), V4(c, 1), V4(0, 0, hash_float(hash_u32((u32)idx)), 0));
     si.chunk = chunk_of(p.x, p.z);
@@ -1312,6 +1335,16 @@ static void gen_midtown_block(Rng* rng, float x0, float z0, float x1, float z1, 
             }
             add_building_box(V3((bx0 + bx1) * 0.5f, y, (bz0 + bz1) * 0.5f), V3(bx1 - bx0, H, bz1 - bz0), col, style, rng_f(rng));
             add_ac_units(rng, bx0, bz0, bx1, bz1, y + H);
+            {
+                ShopFront sf;
+                sf.district = DIST_MIDTOWN;
+                sf.hotel = false;
+                if (side == 0) { sf.p = V3((bx0 + bx1) * 0.5f, y, bz0); sf.out = V3(0, 0, -1); sf.width = bx1 - bx0; }
+                else if (side == 1) { sf.p = V3((bx0 + bx1) * 0.5f, y, bz1); sf.out = V3(0, 0, 1); sf.width = bx1 - bx0; }
+                else if (side == 2) { sf.p = V3(bx0, y, (bz0 + bz1) * 0.5f); sf.out = V3(-1, 0, 0); sf.width = bz1 - bz0; }
+                else { sf.p = V3(bx1, y, (bz0 + bz1) * 0.5f); sf.out = V3(1, 0, 0); sf.width = bz1 - bz0; }
+                W.shopFronts.push(sf);
+            }
             if (rng_chance(rng, 0.08f)) {
                 // rooftop neon sign
                 u32 nc = NEON_COLS[rng_int(rng, ARRAY_COUNT(NEON_COLS))];
@@ -1352,6 +1385,13 @@ static void gen_hotel(Rng* rng, float x0, float z0, float x1, float z1, float y,
         add_plain_box(V3(cx, y + H, cz), V3((x1 - x0) * 0.4f, 0.35f, (z1 - z0) * 0.35f), 0x3090B0, MAT_POOL, false);
     }
     W.pedPoints.push(V3(facesEast ? x1 + 2 : x0 - 2, y, cz));
+    ShopFront sf;
+    sf.district = DIST_BEACH;
+    sf.hotel = true;
+    sf.p = V3(facesEast ? x1 : x0, y, cz);
+    sf.out = V3(facesEast ? 1.0f : -1.0f, 0, 0);
+    sf.width = z1 - z0;
+    W.shopFronts.push(sf);
 }
 
 static void gen_beach_block(Rng* rng, float x0, float z0, float x1, float z1, float y, bool boulevard) {
@@ -1397,6 +1437,15 @@ static void gen_beach_block(Rng* rng, float x0, float z0, float x1, float z1, fl
                 float H = rng_range(rng, 9, 28);
                 float bz0 = side == 0 ? z0 : z1 - depth, bz1 = side == 0 ? z0 + depth : z1;
                 add_building_box(V3(pos + front * 0.5f, y, (bz0 + bz1) * 0.5f), V3(front - 1.2f, H, depth), PASTELS[rng_int(rng, ARRAY_COUNT(PASTELS))], rng_chance(rng, 0.5f) ? 2 : 3, rng_f(rng));
+                {
+                    ShopFront sf;
+                    sf.district = DIST_BEACH;
+                    sf.hotel = false;
+                    sf.p = V3(pos + front * 0.5f, y, side == 0 ? bz0 : bz1);
+                    sf.out = V3(0, 0, side == 0 ? -1.0f : 1.0f);
+                    sf.width = front - 1.2f;
+                    W.shopFronts.push(sf);
+                }
                 if (rng_chance(rng, 0.15f)) {
                     float fz = side == 0 ? bz0 - 0.15f : bz1 + 0.15f;
                     add_neon_strip(V3(pos + 2, y + H - 1, fz), V3(pos + front - 2, y + H - 1, fz), 0.3f, NEON_COLS[rng_int(rng, ARRAY_COUNT(NEON_COLS))]);
@@ -1939,6 +1988,132 @@ static void gen_street_furniture(Rng* rng) {
 }
 
 // ---------------------------------------------------------------------
+//  Shop fronts: awnings, cafe terraces. Bus stops on the busier streets.
+// ---------------------------------------------------------------------
+static const u32 AWNING_COLS[] = {0xB83227, 0x1F6F8B, 0x2E7D4F, 0xE07B24, 0x7D3C98, 0xE8B923, 0x2C3E50, 0xA93263, 0x138D75, 0x5D6D7E, 0xD35400, 0x1B4F72};
+
+// nothing (prop or street palm) within r of p?
+static bool street_spot_free(v3 p, float r) {
+    for (int i = 0; i < W.props.count; i++) {
+        const Prop& pr = W.props[i];
+        float rr = r + (pr.type == PROP_SHELTER ? 2.0f : pr.type == PROP_CAFE ? 0.9f : pr.type == PROP_UMBRELLA ? 0.4f : 0.45f);
+        if (sqr(pr.p.x - p.x) + sqr(pr.p.z - p.z) < rr * rr) return false;
+    }
+    const Array<StaticInst>& palms = W.staticInst[SS_TREE0 + TREE_PALM];
+    for (int i = 0; i < palms.count; i++)
+        if (sqr(palms[i].in.r0.w - p.x) + sqr(palms[i].in.r2.w - p.z) < sqr(r + 0.6f)) return false;
+    return true;
+}
+
+static void add_awning(const ShopFront& sf, float w, u32 col, bool striped, float y) {
+    float yaw = atan2f(sf.out.x, sf.out.z);    // local +z points away from the wall
+    quat q = qyaw(yaw);
+    v3 p = sf.p + sf.out * 0.03f;
+    p.y = y + 3.55f;
+    v3 scale = V3(w, 1, 1);
+    v3 c = hex3(col);
+    StaticInst si;
+    si.chunk = chunk_of(p.x, p.z);
+    si.propIndex = -1;
+    si.in = inst_make(p, q, scale, V4(c, 1), V4((float)MAT_CLOTH, 0, 0, 0));
+    W.staticInst[SS_AWNING_A].push(si);
+    v3 c2 = striped ? V3(0.95f, 0.93f, 0.88f) : c * 0.9f;
+    si.in = inst_make(p, q, scale, V4(c2, 1), V4((float)MAT_CLOTH, 0, 0, 0));
+    W.staticInst[SS_AWNING_B].push(si);
+}
+
+static void gen_shopfronts(Rng* rng) {
+    int nAwn = 0, nCafe = 0;
+    for (int i = 0; i < W.shopFronts.count; i++) {
+        const ShopFront& sf = W.shopFronts[i];
+        v3 along = V3(-sf.out.z, 0, sf.out.x);
+        // the sidewalk in front of the shop
+        float top;
+        v3 probe = sf.p + sf.out * 1.2f;
+        if (!sidewalk_at(probe.x, probe.z, &top)) continue;
+        if (fabsf(top - sf.p.y) > 0.8f) continue;
+        bool awning = !sf.hotel && rng_chance(rng, 0.6f);
+        float w = minf(sf.width - 2.0f, 10.0f);
+        if (w < 4.0f) continue;
+        if (awning) {
+            add_awning(sf, w, AWNING_COLS[rng_int(rng, ARRAY_COUNT(AWNING_COLS))], rng_chance(rng, 0.6f), top);
+            nAwn++;
+            // a neon name sign above some shops
+            if (rng_chance(rng, 0.22f)) {
+                v3 a = sf.p + sf.out * 0.12f - along * (w * 0.3f), b = sf.p + sf.out * 0.12f + along * (w * 0.3f);
+                a.y = b.y = top + 4.15f;
+                add_neon_strip(a, b, 0.22f, NEON_COLS[rng_int(rng, ARRAY_COUNT(NEON_COLS))]);
+            }
+        }
+        // cafe terrace: under the awning, or with parasols in front of hotels
+        float pc = sf.hotel ? 0.55f : (awning ? 0.38f : 0.0f);
+        if (!rng_chance(rng, pc)) continue;
+        int n = clampi((int)(w / 2.5f), 1, 4);
+        float yawT = atan2f(along.x, along.z);     // chairs side by side along the wall
+        u32 parasol = AWNING_COLS[rng_int(rng, ARRAY_COUNT(AWNING_COLS))];
+        for (int k = 0; k < n; k++) {
+            float off = (k - (n - 1) * 0.5f) * 2.5f;
+            v3 tp = sf.p + sf.out * (sf.hotel ? 1.6f : 1.05f) + along * off;
+            float ty;
+            if (!sidewalk_at(tp.x, tp.z, &ty)) continue;
+            tp.y = ty;
+            if (!street_spot_free(tp, 0.95f)) continue;
+            add_prop(PROP_CAFE, tp, yawT + (k & 1 ? PI : 0), 0xFFFFFF);
+            if (!awning) add_prop(PROP_UMBRELLA, tp + V3(0, 0.0f, 0), rng_range(rng, 0, TAU), parasol);
+            nCafe++;
+        }
+    }
+    log_msg("world: %d awnings, %d cafe tables", nAwn, nCafe);
+}
+
+static void gen_bus_stops(Rng* rng) {
+    int nStops = 0;
+    for (int ei = 0; ei < W.edges.count; ei++) {
+        const RoadEdge& e = W.edges[ei];
+        if (!e.grid || e.type == ROAD_RUNWAY || e.type == ROAD_APRON) continue;
+        if (e.district != DIST_DOWNTOWN && e.district != DIST_MIDTOWN && e.district != DIST_BEACH && e.district != DIST_SUBURB) continue;
+        if (e.length < 70.0f || e.sideW < 2.4f) continue;
+        u32 h = hash_u32((u32)ei * 2654435761u);
+        if (h % 100 >= (e.lanes >= 2 ? 55u : 22u)) continue;
+        const RoadNode& na = W.nodes[e.a];
+        const RoadNode& nb = W.nodes[e.b];
+        v3 a = na.p, b = nb.p;
+        v3 dir = norm(b - a);
+        v3 right = V3(-dir.z, 0, dir.x);
+        float side = (h & 1) ? 1.0f : -1.0f;
+        bool shelter = e.sideW >= 3.2f;
+        float startOff = (e.axis == 0 ? na.hx : na.hz) + e.sideW + 6.0f;
+        float endOff = (e.axis == 0 ? nb.hx : nb.hz) + e.sideW + 6.0f;
+        // try a few spots around the middle of the block
+        for (int t = 0; t < 7; t++) {
+            float sAlong = e.length * 0.5f + ((t + 1) / 2) * ((t & 1) ? 3.5f : -3.5f);
+            if (sAlong < startOff || sAlong > e.length - endOff) continue;
+            v3 p = a + (b - a) * (sAlong / e.length);
+            v3 sp = p + right * (side * (e.halfW + e.sideW - 0.85f));
+            v3 pole = p + right * (side * (e.halfW + 0.45f)) + dir * (side * 2.8f);
+            float top;
+            if (!sidewalk_at(sp.x, sp.z, &top)) continue;
+            if (shelter && !street_spot_free(sp, 1.9f)) continue;
+            if (!street_spot_free(pole, 0.6f)) continue;
+            // the open side faces the road
+            float yaw = atan2f(right.x * side, right.z * side);
+            BusStop bs;
+            bs.edge = ei;
+            bs.s = sAlong;
+            bs.side = side > 0 ? 1 : -1;
+            bs.shelter = shelter ? add_prop(PROP_SHELTER, V3(sp.x, top, sp.z), yaw, 0xFFFFFF) : -1;
+            bs.p = shelter ? V3(sp.x, top, sp.z) : V3(pole.x, top, pole.z);
+            add_prop(PROP_BUSSIGN, V3(pole.x, top, pole.z), yaw + PI * 0.5f, 0xFFFFFF);
+            W.busStops.push(bs);
+            nStops++;
+            break;
+        }
+        (void)rng;
+    }
+    log_msg("world: %d bus stops", nStops);
+}
+
+// ---------------------------------------------------------------------
 //  Vegetation
 // ---------------------------------------------------------------------
 static bool near_road(float x, float z, float margin) {
@@ -2276,6 +2451,8 @@ static void world_generate(u32 seed) {
     gen_lookout_north();
     gen_ramps(&rng);
     gen_street_furniture(&rng);
+    gen_bus_stops(&rng);
+    gen_shopfronts(&rng);
     gen_vegetation(&rng);
     log_msg("world: content %.2fs", plat_time() - t0);
 

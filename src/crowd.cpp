@@ -7,7 +7,7 @@
 //  zebra crossings when their light turns red for the cars.
 // =====================================================================
 
-enum SpotKind { SPOT_BENCH, SPOT_TOWEL_LIE, SPOT_TOWEL_SIT, SPOT_LOUNGER, SPOT_VOLLEY };
+enum SpotKind { SPOT_BENCH, SPOT_TOWEL_LIE, SPOT_TOWEL_SIT, SPOT_LOUNGER, SPOT_VOLLEY, SPOT_CAFE, SPOT_BUS_SIT, SPOT_BUS_STAND };
 
 struct Spot {
     v3 p;
@@ -41,6 +41,10 @@ static bool on_sand(float x, float z) {
     return h > 0.45f && h < 3.2f && district_at(x, z) == DIST_BEACH && !near_road(x, z, 3.0f);
 }
 
+static bool spot_clear(v3 p);
+static bool spot_open_now(const Spot& s);
+struct Ped;
+static void spot_occupy(Ped& p, int pi, int si, bool fresh);
 static void crowd_init() {
     g_spots.clear();
     Rng r = rng_make(777);
@@ -51,6 +55,32 @@ static void crowd_init() {
                 Spot s;
                 s.p = pr.p + qrot(qyaw(pr.yaw), V3(k * 0.45f, 0, -0.08f));
                 s.yaw = pr.yaw; s.kind = SPOT_BENCH; s.ped = -1; s.color = 0; s.court = -1; s.slot = 0;
+                g_spots.push(s);
+            }
+        } else if (pr.type == PROP_CAFE) {
+            // two chairs facing each other across the table
+            for (int k = -1; k <= 1; k += 2) {
+                Spot s;
+                s.p = pr.p + qrot(qyaw(pr.yaw), V3(0, 0, k * 0.63f));
+                s.yaw = pr.yaw + (k < 0 ? PI : 0.0f);
+                s.kind = SPOT_CAFE; s.ped = -1; s.color = 0; s.court = -1; s.slot = 0;
+                g_spots.push(s);
+            }
+        } else if (pr.type == PROP_SHELTER) {
+            quat q = qyaw(pr.yaw);
+            for (int k = -1; k <= 1; k++) {
+                Spot s;
+                s.p = pr.p + qrot(q, V3(k * 0.85f, 0, 0.33f));
+                s.yaw = pr.yaw; s.kind = SPOT_BUS_SIT; s.ped = -1; s.color = 0; s.court = -1; s.slot = 0;
+                g_spots.push(s);
+            }
+            for (int k = 0; k < 2; k++) {
+                Spot s;
+                s.p = pr.p + qrot(q, V3(k ? -2.3f : 2.35f, 0, k ? 0.1f : -0.05f));
+                s.p.y = world_ground(s.p + V3(0, 1, 0), 1.0f);
+                if (!spot_clear(s.p)) continue;
+                s.yaw = pr.yaw + (k ? 0.35f : -0.35f);
+                s.kind = SPOT_BUS_STAND; s.ped = -1; s.color = 0; s.court = -1; s.slot = 0;
                 g_spots.push(s);
             }
         } else if (pr.type == PROP_LOUNGER) {
@@ -118,7 +148,9 @@ static void crowd_init() {
         }
         g_nCourts++;
     }
-    log_msg("crowd: %d activity spots, %d volleyball courts", g_spots.count, g_nCourts);
+    int nCafe = 0, nBus = 0;
+    for (int i = 0; i < g_spots.count; i++) { nCafe += g_spots[i].kind == SPOT_CAFE; nBus += g_spots[i].kind == SPOT_BUS_SIT || g_spots[i].kind == SPOT_BUS_STAND; }
+    log_msg("crowd: %d activity spots (%d cafe seats, %d at bus stops), %d volleyball courts", g_spots.count, nCafe, nBus, g_nCourts);
 }
 
 // ---------------------------------------------------------------------
@@ -403,6 +435,32 @@ static bool crowd_ped_update(Ped& p, int self, float dt) {
     Character& c = p.ch;
     c.poseT += dt;
     p.actT -= dt;
+    // people notice you: turn the head towards the player when close, or glance around while idle
+    {
+        v3 toP = flat(G.player.ch.pos - c.pos);
+        float d2 = len2(toP);
+        float want = 0;
+        if (d2 < 64.0f && d2 > 0.3f && G.player.ch.state != CS_IN_VEHICLE) {
+            float a = wrap_angle(atan2f(-toP.x, -toP.z) - c.yaw);
+            if (fabsf(a) < 1.8f) want = clampf(a, -1.05f, 1.05f);
+        } else if (c.state == CS_SIT || p.act == ACT_WAIT || p.act == ACT_WORK) {
+            float g = sinf(c.poseT * 0.37f + (float)self * 1.3f);
+            want = g > 0.75f ? 0.65f : (g < -0.8f ? -0.55f : 0.0f);
+        }
+        if (c.pose == POSE_PHONE || p.act == ACT_SWIM || c.state == CS_LIE) want = 0;
+        c.headYaw += (want - c.headYaw) * saturate(dt * 3.5f);
+    }
+    // rain: umbrellas up, and nobody stays on a towel or an open bench
+    if (G.weather.rain > 0.35f) {
+        u32 h = hash_u32((u32)self * 7919u + 17u);
+        bool walking = c.state == CS_WALK && (p.act == ACT_SIDEWALK || p.act == ACT_WANDER || p.act == ACT_WAIT || p.act == ACT_CHAT || p.act == ACT_BOARD);
+        if (walking && (c.held == HELD_NONE || c.held == HELD_COFFEE) && (h & 255) < 175) { c.held = HELD_UMBRELLA; if (c.pose == POSE_PHONE) c.pose = POSE_NONE; }
+        bool exposed = p.act == ACT_LIE || p.act == ACT_VOLLEY ||
+                       (p.act == ACT_SIT && p.spot >= 0 && (g_spots[p.spot].kind == SPOT_TOWEL_SIT || g_spots[p.spot].kind == SPOT_BENCH));
+        if (exposed && p.actT > 6.0f) p.actT = 1.0f + (float)((h >> 8) & 63) * 0.08f;
+    } else if (c.held == HELD_UMBRELLA && G.weather.rain < 0.08f) {
+        c.held = HELD_NONE;
+    }
     switch (p.act) {
         case ACT_SIT: case ACT_LIE: {
             if (p.spot >= 0) {
@@ -412,17 +470,90 @@ static bool crowd_ped_update(Ped& p, int self, float dt) {
                 c.vel = V3(0, 0, 0);
             }
             if (p.actT <= 0) {
-                // get up and walk away
+                // get up and walk away (city people back onto the sidewalk)
+                bool city = p.spot >= 0 && (g_spots[p.spot].kind == SPOT_BENCH || g_spots[p.spot].kind == SPOT_CAFE || g_spots[p.spot].kind == SPOT_BUS_SIT);
+                if (p.spot >= 0 && g_spots[p.spot].kind == SPOT_CAFE) {
+                    // step out from behind the table first
+                    c.pos += qrot(qyaw(c.yaw), V3(0, 0, 0.45f));
+                }
                 spot_release(p);
                 c.state = CS_WALK;
-                c.pose = POSE_NONE;
+                c.pose = c.held == HELD_PHONE ? POSE_PHONE : POSE_NONE;
+                if (c.held == HELD_COFFEE && rng_chance(&g_crowdRng, 0.5f)) c.held = HELD_NONE;
                 c.tumble = qidentity();
                 c.pos.y = world_ground(c.pos + V3(0, 1, 0), 1.0f);
                 p.act = ACT_WANDER;
                 p.mode = PED_WANDER;
-                ped_pick_wander_target(p);
+                p.sitCool = rng_range(&g_crowdRng, 90, 240);
+                if (city) { p.act = ACT_SIDEWALK; if (!start_sidewalk_nav(p)) { p.act = ACT_WANDER; ped_pick_wander_target(p); } }
+                else ped_pick_wander_target(p);
             }
             return true;
+        }
+        case ACT_WAIT: {
+            // waiting for the bus: stand still, look up the street now and then
+            c.vel = V3(0, 0, 0);
+            c.animSpeed = 0;
+            if (p.spot >= 0) {
+                Spot& s = g_spots[p.spot];
+                c.pos.x = s.p.x; c.pos.z = s.p.z;
+                float lookAway = sinf(c.poseT * 0.23f + (float)self) > 0.55f ? 1.1f : 0.0f;
+                c.yaw += wrap_angle(s.yaw + lookAway - c.yaw) * saturate(dt * 2.5f);
+                if (c.held != HELD_PHONE) {
+                    float ph = fmodf(c.poseT + (float)self * 2.0f, 16.0f);
+                    c.pose = ph < 7.0f ? POSE_CROSSED : (ph < 9.0f ? POSE_HIPS : POSE_NONE);
+                }
+            }
+            if (p.actT <= 0) {
+                spot_release(p);
+                p.sitCool = rng_range(&g_crowdRng, 90, 240);
+                c.pose = c.held == HELD_PHONE ? POSE_PHONE : POSE_NONE;
+                p.act = ACT_SIDEWALK;
+                if (!start_sidewalk_nav(p)) { p.act = ACT_WANDER; ped_pick_wander_target(p); }
+            }
+            return true;
+        }
+        case ACT_BOARD: {
+            // walk to the front door of the waiting bus and get on
+            const Vehicle& bv = g_veh[p.boardVeh];
+            bool open = p.boardVeh >= 0 && p.boardVeh < MAX_VEHICLES && bv.active && bv.type == VT_BUS && bv.aiWait > 0.0f && !bv.wrecked;
+            if (!open || p.actT <= 0) {
+                c.pose = c.held == HELD_PHONE ? POSE_PHONE : POSE_NONE;
+                p.act = ACT_SIDEWALK;
+                if (!start_sidewalk_nav(p)) { p.act = ACT_WANDER; ped_pick_wander_target(p); }
+                return true;
+            }
+            v3 door = rb_local_to_world(&bv.rb, V3(1.7f, 0, -4.8f));
+            c.pose = POSE_NONE;
+            ped_steer_to(p, door, p.speed * 1.3f, dt);
+            if (dist_xz(c.pos, door) < 0.75f) { ped_despawn(p); return true; }
+            break;
+        }
+        case ACT_GOTO: {
+            // walking up to a cafe chair, a bench or the bus stop
+            if (p.spot < 0 || p.spot >= g_spots.count) {
+                p.act = ACT_SIDEWALK;
+                if (!start_sidewalk_nav(p)) { p.act = ACT_WANDER; return false; }
+                break;
+            }
+            Spot& s = g_spots[p.spot];
+            v3 goal = s.p;
+            if (s.kind == SPOT_BENCH || s.kind == SPOT_BUS_SIT) goal = s.p + qrot(qyaw(s.yaw), V3(0, 0, -0.5f));
+            else if (s.kind == SPOT_CAFE) {
+                // come in from the open side of the chair
+                v3 a = s.p + qrot(qyaw(s.yaw), V3(0.55f, 0, 0.05f)), b = s.p + qrot(qyaw(s.yaw), V3(-0.55f, 0, 0.05f));
+                goal = dist2(a, c.pos) < dist2(b, c.pos) ? a : b;
+            }
+            ped_steer_to(p, goal, p.speed * 0.9f, dt);
+            float dg = dist_xz(c.pos, goal);
+            if (dg < 0.35f) { spot_occupy(p, self, p.spot, false); return true; }
+            if (p.actT <= 0) {
+                spot_release(p);
+                p.sitCool = 30.0f;
+                p.act = ACT_SIDEWALK;
+                if (!start_sidewalk_nav(p)) { p.act = ACT_WANDER; return false; }
+            }
+            break;
         }
         case ACT_CHAT: case ACT_DANCE: {
             c.vel = V3(0, 0, 0);
@@ -487,7 +618,7 @@ static bool crowd_ped_update(Ped& p, int self, float dt) {
         }
         case ACT_SIDEWALK: case ACT_JOG: case ACT_WORK: {
             if (p.mode == PED_FLEE) return false;
-            float speed = p.speed * (p.act == ACT_JOG ? 2.3f : 1.0f);
+            float speed = p.speed * (p.act == ACT_JOG ? 2.3f : 1.0f) * (G.weather.rain > 0.35f ? 1.22f : 1.0f);
             if (p.act == ACT_WORK) {
                 // workers potter around their spot
                 if (p.actT <= 0 || dist_xz(c.pos, p.target) < 1.0f) {
@@ -504,6 +635,30 @@ static bool crowd_ped_update(Ped& p, int self, float dt) {
             if (p.navState == 0) {
                 ped_steer_to(p, p.navGoal, speed, dt);
                 if (dist_xz(c.pos, p.navGoal) < 1.2f) nav_choose(p);
+                // now and then a passer-by sits down at a cafe, on a bench, or waits for the bus
+                p.sitCool -= dt;
+                if (p.act == ACT_SIDEWALK && p.sitCool <= 0 && G.weather.rain < 0.35f) {
+                    p.sitCool = rng_range(&g_crowdRng, 1.5f, 3.0f);
+                    int best = -1;
+                    float bd = 16.0f;
+                    for (int si = 0; si < g_spots.count; si++) {
+                        const Spot& sp = g_spots[si];
+                        if (sp.ped >= 0 || (sp.kind != SPOT_CAFE && sp.kind != SPOT_BENCH && sp.kind != SPOT_BUS_SIT && sp.kind != SPOT_BUS_STAND)) continue;
+                        float d2 = sqr(sp.p.x - c.pos.x) + sqr(sp.p.z - c.pos.z);
+                        if (d2 < bd) { bd = d2; best = si; }
+                    }
+                    if (best >= 0 && spot_open_now(g_spots[best])) {
+                        int k = g_spots[best].kind;
+                        float chance = k == SPOT_CAFE ? 0.10f : (k == SPOT_BENCH ? 0.06f : 0.16f);
+                        if (rng_chance(&g_crowdRng, chance)) {
+                            p.spot = best;
+                            g_spots[best].ped = self;
+                            p.act = ACT_GOTO;
+                            p.actT = 14.0f;
+                            p.sitCool = rng_range(&g_crowdRng, 90, 200);
+                        }
+                    }
+                }
             } else if (p.navState == 1) {
                 // wait at the curb for the walk signal
                 v3 curb = lerp(c.pos, p.navGoal, 0.0f);
@@ -567,8 +722,8 @@ static void crowd_separation(float dt) {
             if (l2 > 0.64f || l2 < 1e-6f) continue;
             float l = sqrtf(l2);
             v3 push = d / l * ((0.8f - l) * 0.5f);
-            bool aStill = a.act == ACT_CHAT || a.act == ACT_SIT || a.act == ACT_LIE;
-            bool bStill = b.act == ACT_CHAT || b.act == ACT_SIT || b.act == ACT_LIE;
+            bool aStill = a.act == ACT_CHAT || a.act == ACT_SIT || a.act == ACT_LIE || a.act == ACT_WAIT;
+            bool bStill = b.act == ACT_CHAT || b.act == ACT_SIT || b.act == ACT_LIE || b.act == ACT_WAIT;
             if (!aStill) a.ch.pos -= push * (bStill ? 2.0f : 1.0f);
             if (!bStill) b.ch.pos += push * (aStill ? 2.0f : 1.0f);
         }
@@ -596,6 +751,20 @@ static int crowd_new_ped(v3 pos, float yaw, int district, int* actOut) {
     p.navNode = -1;
     p.home = pos;
     p.beach = district == DIST_BEACH;
+    p.sitCool = rng_range(&g_crowdRng, 5, 40);
+    // some people walk their dog
+    float dogChance = district == DIST_SUBURB ? 0.16f : district == DIST_BEACH ? 0.09f : district == DIST_MIDTOWN ? 0.07f : district == DIST_DOWNTOWN ? 0.03f : 0.0f;
+    if ((act == ACT_SIDEWALK || act == ACT_WANDER) && held != HELD_SURFBOARD && held != HELD_SUITCASE && rng_chance(&g_crowdRng, dogChance)) {
+        static const u32 DOG_COLS[] = {0xD9A441, 0x1A1A1A, 0x7A4A21, 0xF2EEE6, 0x8C8C8C, 0xE8D5B0, 0xB5651D, 0x3B2A1E};
+        p.dog = true;
+        p.dogCol = DOG_COLS[rng_int(&g_crowdRng, ARRAY_COUNT(DOG_COLS))];
+        p.dogCol2 = rng_chance(&g_crowdRng, 0.4f) ? 0xF2EEE6 : p.dogCol;
+        p.dogSize = rng_range(&g_crowdRng, 0.6f, 1.25f);
+        p.dogEars = (u8)rng_int(&g_crowdRng, 2);
+        p.dogPos = pos + qrot(qyaw(yaw), V3(-0.6f, 0, -1.0f));
+        p.dogYaw = yaw;
+        if (p.ch.held == HELD_BAG || p.ch.held == HELD_BRIEFCASE) p.ch.held = HELD_NONE;
+    }
     *actOut = act;
     return slot;
 }
@@ -618,16 +787,87 @@ static int crowd_count_act(int act) {
     return n;
 }
 
+// is this spot in use at this time of day / in this weather?
+static bool spot_open_now(const Spot& s) {
+    bool sunSpot = s.kind == SPOT_TOWEL_LIE || s.kind == SPOT_TOWEL_SIT || s.kind == SPOT_LOUNGER;
+    if (sunSpot && (G.hours < 7.5f || G.hours > 19.5f)) return false;   // nobody sunbathes at night
+    if ((sunSpot || s.kind == SPOT_BENCH) && G.weather.rain > 0.25f) return false;   // or in the rain
+    if (s.kind == SPOT_CAFE && (G.hours < 7.0f || G.hours > 23.5f)) return false;
+    if ((s.kind == SPOT_BUS_SIT || s.kind == SPOT_BUS_STAND) && G.hours > 1.0f && G.hours < 5.5f) return false;
+    return true;
+}
+
+// put ped pi on spot si (fresh = just spawned there, otherwise it walked up and keeps what it carries)
+static void spot_occupy(Ped& p, int pi, int si, bool fresh) {
+    Spot& s = g_spots[si];
+    p.spot = si;
+    s.ped = pi;
+    p.actT = rng_range(&g_crowdRng, 40, 160);
+    Character& c = p.ch;
+    c.vel = V3(0, 0, 0);
+    if (fresh || c.held == HELD_SURFBOARD || c.held == HELD_SUITCASE || c.held == HELD_BALL) c.held = HELD_NONE;
+    if (!fresh && s.kind != SPOT_BUS_STAND) { c.pos = s.p; c.yaw = s.yaw; }
+    if (s.kind == SPOT_BENCH) {
+        c.state = CS_SIT; c.pose = POSE_NONE; p.act = ACT_SIT;
+        if (c.held == HELD_PHONE || (fresh && rng_chance(&g_crowdRng, 0.3f))) { c.held = HELD_PHONE; c.pose = POSE_PHONE; }
+    } else if (s.kind == SPOT_CAFE) {
+        c.state = CS_SIT; p.act = ACT_SIT;
+        float rr = rng_f(&g_crowdRng);
+        if (c.held == HELD_PHONE && rr < 0.5f) c.pose = POSE_PHONE;
+        else if (rr < 0.6f) { c.held = HELD_COFFEE; c.pose = POSE_TABLE; }
+        else if (rr < 0.8f) { c.held = HELD_PHONE; c.pose = POSE_PHONE; }
+        else { if (c.held != HELD_COFFEE) c.held = HELD_NONE; c.pose = POSE_TABLE; }
+        p.actT = rng_range(&g_crowdRng, 60, 220);
+    } else if (s.kind == SPOT_BUS_SIT) {
+        c.state = CS_SIT; p.act = ACT_SIT;
+        if (fresh) {
+            c.pose = rng_chance(&g_crowdRng, 0.45f) ? POSE_PHONE : POSE_NONE;
+            c.held = c.pose == POSE_PHONE ? HELD_PHONE : (rng_chance(&g_crowdRng, 0.3f) ? HELD_BAG : HELD_NONE);
+        } else c.pose = c.held == HELD_PHONE ? POSE_PHONE : POSE_NONE;
+        p.actT = rng_range(&g_crowdRng, 40, 140);
+    } else if (s.kind == SPOT_BUS_STAND) {
+        c.state = CS_WALK; p.act = ACT_WAIT;
+        if (fresh) {
+            c.pos.y = world_ground(c.pos + V3(0, 1, 0), 1.0f);
+            c.held = rng_chance(&g_crowdRng, 0.4f) ? HELD_PHONE : (rng_chance(&g_crowdRng, 0.4f) ? HELD_BAG : HELD_NONE);
+        }
+        c.pose = c.held == HELD_PHONE ? POSE_PHONE : POSE_NONE;
+        p.actT = rng_range(&g_crowdRng, 40, 140);
+    } else if (s.kind == SPOT_TOWEL_SIT) {
+        c.state = CS_SIT; c.pose = POSE_SIT_GROUND; p.act = ACT_SIT;
+        p.dog = false;
+    } else if (s.kind == SPOT_TOWEL_LIE || s.kind == SPOT_LOUNGER) {
+        p.dog = false;
+        c.state = CS_LIE; p.act = ACT_LIE;
+        c.pose = rng_chance(&g_crowdRng, 0.4f) ? POSE_SUNBATHE_HANDS : POSE_SUNBATHE;
+        // on the back, head towards the lounger's backrest
+        c.tumble = qyaw(s.yaw + PI) * qaxis(V3(1, 0, 0), PI * 0.5f);
+        c.look.top = TOP_SWIM; c.look.bottom = BOT_SWIM; c.look.shoeStyle = SHOE_SANDAL;
+        if (c.look.hat == HAT_CAP) c.look.hat = HAT_NONE;
+    } else if (s.kind == SPOT_VOLLEY) {
+        Court& ct = g_courts[s.court];
+        int slot = s.slot;
+        ct.players[slot] = pi;
+        p.courtSlot = slot;
+        p.act = ACT_VOLLEY;
+        p.dog = false;
+        c.look.top = rng_chance(&g_crowdRng, 0.5f) ? TOP_SWIM : TOP_TANK;
+        c.look.bottom = BOT_SWIM;
+        c.state = CS_WALK;
+    }
+}
+
 static void crowd_spawn(v3 center, int count, int want) {
     if (dist_xz(center, g_crowdLastCenter) > 150.0f) g_crowdWarm = 4.0f;   // teleported
     g_crowdLastCenter = center;
     int district = district_at(center.x, center.z);
     bool beachy = district == DIST_BEACH || (terrain_height(center.x, center.z) < 6.0f && center.x > 1100);
     if (beachy) want = want * 8 / 5;
+    if (G.weather.rain > 0.35f) want = want * 3 / 5;   // fewer people out in the rain
     if (count >= want) return;
     float r = rng_f(&g_crowdRng);
     // volleyball courts nearby get their four players first
-    for (int ci = 0; ci < g_nCourts && G.hours > 8.0f && G.hours < 19.5f; ci++) {
+    for (int ci = 0; ci < g_nCourts && G.hours > 8.0f && G.hours < 19.5f && G.weather.rain < 0.25f; ci++) {
         Court& ct = g_courts[ci];
         if (dist_xz(ct.c, center) > 160.0f) continue;
         for (int si = 0; si < g_spots.count; si++) {
@@ -638,6 +878,7 @@ static void crowd_spawn(v3 center, int count, int want) {
             int pi = crowd_new_ped(s.p, s.yaw, DIST_BEACH, &act);
             if (pi < 0) return;
             Ped& p = g_peds[pi];
+            p.dog = false;
             p.spot = si; s.ped = pi;
             p.courtSlot = s.slot;
             ct.players[s.slot] = pi;
@@ -652,12 +893,14 @@ static void crowd_spawn(v3 center, int count, int want) {
         }
     }
     // 1) activity spots (benches, towels, loungers, volleyball)
-    if (r < (beachy ? 0.62f : 0.18f) && g_spots.count > 0) {
+    if (r < (beachy ? 0.62f : 0.36f) && g_spots.count > 0) {
         int cand[24], nc = 0;
-        for (int tries = 0; tries < 60 && nc < 24; tries++) {
-            int si = rng_int(&g_crowdRng, g_spots.count);
-            if (g_spots[si].ped >= 0 || g_spots[si].kind == SPOT_VOLLEY) continue;
-            if (dist_xz(g_spots[si].p, center) > 175.0f) continue;
+        int start = rng_int(&g_crowdRng, g_spots.count);
+        for (int k = 0; k < g_spots.count && nc < 24; k++) {
+            int si = (start + k * 7) % g_spots.count;
+            const Spot& sp = g_spots[si];
+            if (sp.ped >= 0 || sp.kind == SPOT_VOLLEY) continue;
+            if (sqr(sp.p.x - center.x) + sqr(sp.p.z - center.z) > 175.0f * 175.0f) continue;
             cand[nc++] = si;
         }
         // closest first
@@ -668,44 +911,17 @@ static void crowd_spawn(v3 center, int count, int want) {
             int si = cand[ci];
             Spot& s = g_spots[si];
             if (s.ped >= 0 || !spawn_far_enough(s.p, center, true)) continue;
-            if (s.kind == SPOT_TOWEL_LIE || s.kind == SPOT_TOWEL_SIT || s.kind == SPOT_LOUNGER)
-                if (G.hours < 7.5f || G.hours > 19.5f) continue;   // nobody sunbathes at night
+            if (!spot_open_now(s)) continue;
+            bool sunSpot = s.kind == SPOT_TOWEL_LIE || s.kind == SPOT_TOWEL_SIT || s.kind == SPOT_LOUNGER;
             int act;
-            int pi = crowd_new_ped(s.p, s.yaw, DIST_BEACH * (s.kind != SPOT_BENCH) + district * (s.kind == SPOT_BENCH), &act);
+            int pi = crowd_new_ped(s.p, s.yaw, sunSpot ? DIST_BEACH : district_at(s.p.x, s.p.z), &act);
             if (pi < 0) return;
-            Ped& p = g_peds[pi];
-            p.spot = si;
-            s.ped = pi;
-            p.actT = rng_range(&g_crowdRng, 40, 160);
-            Character& c = p.ch;
-            c.held = HELD_NONE;
-            if (s.kind == SPOT_BENCH) {
-                c.state = CS_SIT; c.pose = POSE_NONE; p.act = ACT_SIT;
-                if (rng_chance(&g_crowdRng, 0.3f)) { c.held = HELD_PHONE; }
-            } else if (s.kind == SPOT_TOWEL_SIT) {
-                c.state = CS_SIT; c.pose = POSE_SIT_GROUND; p.act = ACT_SIT;
-            } else if (s.kind == SPOT_TOWEL_LIE || s.kind == SPOT_LOUNGER) {
-                c.state = CS_LIE; p.act = ACT_LIE;
-                c.pose = rng_chance(&g_crowdRng, 0.4f) ? POSE_SUNBATHE_HANDS : POSE_SUNBATHE;
-                // on the back, head towards the lounger's backrest
-                c.tumble = qyaw(s.yaw + PI) * qaxis(V3(1, 0, 0), PI * 0.5f);
-                c.look.top = TOP_SWIM; c.look.bottom = BOT_SWIM; c.look.shoeStyle = SHOE_SANDAL;
-                if (c.look.hat == HAT_CAP) c.look.hat = HAT_NONE;
-            } else if (s.kind == SPOT_VOLLEY) {
-                Court& ct = g_courts[s.court];
-                int slot = s.slot;
-                ct.players[slot] = pi;
-                p.courtSlot = slot;
-                p.act = ACT_VOLLEY;
-                c.look.top = rng_chance(&g_crowdRng, 0.5f) ? TOP_SWIM : TOP_TANK;
-                c.look.bottom = BOT_SWIM;
-                c.state = CS_WALK;
-            }
+            spot_occupy(g_peds[pi], pi, si, true);
             return;
         }
     }
     // 2) swimmers off the beach
-    if (beachy && r < 0.66f && G.hours > 8.0f && G.hours < 19.0f && crowd_count_act(ACT_SWIM) < want / 7) {
+    if (beachy && r < 0.66f && G.hours > 8.0f && G.hours < 19.0f && G.weather.rain < 0.25f && crowd_count_act(ACT_SWIM) < want / 7) {
         for (int tries = 0; tries < 15; tries++) {
             v3 sp = center + V3(rng_range(&g_crowdRng, -120, 160), 0, rng_range(&g_crowdRng, -150, 150));
             float th = terrain_height(sp.x, sp.z);
@@ -716,6 +932,7 @@ static void crowd_spawn(v3 center, int count, int want) {
             if (pi < 0) return;
             Ped& p = g_peds[pi];
             p.act = ACT_SWIM;
+            p.dog = false;
             p.ch.state = CS_SWIM;
             p.ch.look.top = TOP_SWIM; p.ch.look.bottom = BOT_SWIM; p.ch.held = HELD_NONE; p.ch.pose = POSE_NONE;
             p.ch.look.hat = HAT_NONE; p.ch.look.glasses = 0;
@@ -778,6 +995,140 @@ static void crowd_spawn(v3 center, int count, int want) {
     }
 }
 
+// a bus stopped at a stop: the people waiting there get on, a few get off
+static void crowd_bus_stop(int stop, int vi) {
+    if (stop < 0 || stop >= W.busStops.count || vi < 0) return;
+    const BusStop& bs = W.busStops[stop];
+    const Vehicle& v = g_veh[vi];
+    if (dist_xz(v.rb.pos, G.cam.pos) > 220.0f) return;
+    v3 door = rb_local_to_world(&v.rb, V3(1.7f, 0, -4.8f));
+    for (int i = 0; i < MAX_PEDS; i++) {
+        Ped& p = g_peds[i];
+        if (!p.active || p.dead || p.keep || p.spot < 0) continue;
+        const Spot& s = g_spots[p.spot];
+        if (s.kind != SPOT_BUS_SIT && s.kind != SPOT_BUS_STAND) continue;
+        if (dist_xz(s.p, bs.p) > 7.0f) continue;
+        if (p.act == ACT_GOTO && dist_xz(p.ch.pos, s.p) > 6.0f) continue;
+        if (rng_chance(&g_crowdRng, 0.15f)) continue;   // waiting for another line
+        crowd_interrupt(p);
+        p.ch.state = CS_WALK;
+        p.act = ACT_BOARD;
+        p.boardVeh = vi;
+        p.actT = 9.0f;
+    }
+    // passengers getting off walk away along the sidewalk
+    int n = rng_int(&g_crowdRng, 3);
+    v3 side = rb_dir_to_world(&v.rb, V3(1, 0, 0));
+    v3 fwd = rb_dir_to_world(&v.rb, V3(0, 0, -1));
+    for (int k = 0; k < n; k++) {
+        v3 sp = door + side * (0.9f + 0.5f * k) + fwd * (0.6f * k - 0.3f);
+        sp.y = world_ground(sp + V3(0, 1.5f, 0), 2.0f);
+        int act;
+        int pi = crowd_new_ped(sp, atan2f(-side.x, -side.z), district_at(sp.x, sp.z), &act);
+        if (pi < 0) break;
+        Ped& p = g_peds[pi];
+        if (p.ch.held == HELD_SURFBOARD || p.ch.held == HELD_SUITCASE) p.ch.held = HELD_BAG;
+        p.act = ACT_SIDEWALK;
+        if (!start_sidewalk_nav(p)) { p.act = ACT_WANDER; ped_pick_wander_target(p); }
+    }
+}
+
+// ---------------------------------------------------------------------
+//  Dogs on a leash: trot a little ahead of their owner, lie down when the
+//  owner stops, sits or waits.
+// ---------------------------------------------------------------------
+static void crowd_dogs_update(float dt) {
+    for (int i = 0; i < MAX_PEDS; i++) {
+        Ped& p = g_peds[i];
+        if (!p.active || !p.dog) continue;
+        const Character& c = p.ch;
+        if (c.state == CS_IN_VEHICLE || c.state == CS_SWIM) { p.dog = false; continue; }
+        float ownerSpeed = len_xz(c.vel);
+        bool still = ownerSpeed < 0.25f || c.state == CS_SIT || c.state == CS_LIE || p.dead;
+        p.dogStill = still ? p.dogStill + dt : 0.0f;
+        quat oq = qyaw(c.yaw);
+        v3 want = c.pos + qrot(oq, still ? V3(-0.75f, 0, -0.35f) : V3(-0.55f, 0, -1.25f));
+        if (c.state == CS_SIT && p.spot >= 0 && g_spots[p.spot].kind == SPOT_CAFE) want = c.pos + qrot(oq, V3(-0.7f, 0, 0.25f));
+        v3 d = flat(want - p.dogPos);
+        float dl = len(d);
+        if (dl > 6.0f) { p.dogPos = want; dl = 0; d = V3(0, 0, 0); }   // got left behind: catch up
+        float maxSp = maxf(ownerSpeed * 1.4f, 1.2f) + (p.mode == PED_FLEE ? 3.0f : 0.0f);
+        float sp = minf(dl * 2.2f, maxSp);
+        if (dl < 0.08f) sp = 0;
+        v3 vel = dl > 1e-4f ? d / dl * sp : V3(0, 0, 0);
+        p.dogSpeed += (sp - p.dogSpeed) * saturate(dt * 6.0f);
+        p.dogPos += vel * dt;
+        p.dogPos.y = world_ground(p.dogPos + V3(0, 1.0f, 0), 1.2f);
+        float ty = sp > 0.15f ? atan2f(-vel.x, -vel.z) : c.yaw;
+        p.dogYaw += wrap_angle(ty - p.dogYaw) * saturate(dt * 6.0f);
+        p.dogPhase += p.dogSpeed * dt * 7.0f / maxf(p.dogSize, 0.5f);
+    }
+}
+
+static void dog_render(const Ped& p, float t) {
+    float k = p.dogSize;
+    bool lying = p.dogStill > 2.0f && p.dogSpeed < 0.2f;
+    Bone root;
+    root.p = p.dogPos;
+    root.q = qyaw(p.dogYaw);
+    u32 col = p.dogCol, col2 = p.dogCol2;
+    float bodyY = lying ? 0.17f * k : 0.42f * k;
+    float bob = lying ? sinf(t * 1.3f + k * 9.0f) * 0.004f : fabsf(sinf(p.dogPhase)) * 0.02f * k * minf(p.dogSpeed, 1.0f);
+    // body + chest
+    add_rbox(root, V3(0, bodyY + bob, 0.02f * k), qidentity(), V3(0.12f * k, 0.11f * k, 0.28f * k), col, MAT_CLOTH);
+    add_rbox(root, V3(0, bodyY + bob - 0.02f * k, -0.2f * k), qidentity(), V3(0.11f * k, 0.12f * k, 0.1f * k), col2, MAT_CLOTH);
+    // head, snout, nose, ears
+    v3 neck = V3(0, bodyY + bob + 0.1f * k, -0.3f * k);
+    float look = lying ? 0.0f : sinf(t * 0.7f + k * 13.0f) * 0.25f;
+    quat hq = qaxis(V3(0, 1, 0), look) * qaxis(V3(1, 0, 0), lying ? 0.25f : 0.0f);
+    v3 head = neck + qrot(hq, V3(0, 0.08f * k, -0.1f * k));
+    add_seg(root, V3(0, bodyY + bob, -0.24f * k), head, 0.07f * k, col, MAT_CLOTH);
+    add_rbox(root, head, hq, V3(0.085f * k, 0.08f * k, 0.095f * k), col, MAT_CLOTH);
+    add_rbox(root, head + qrot(hq, V3(0, -0.025f * k, -0.12f * k)), hq, V3(0.048f * k, 0.042f * k, 0.065f * k), col2, MAT_CLOTH);
+    add_sphere(root, head + qrot(hq, V3(0, -0.005f * k, -0.185f * k)), V3(0.022f, 0.018f, 0.018f) * k, 0x111111, MAT_PLAIN);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        add_sphere(root, head + qrot(hq, V3(sd * 0.04f * k, 0.03f * k, -0.085f * k)), V3(0.014f, 0.014f, 0.01f) * k, 0x0A0A0A, MAT_PLAIN);
+        if (p.dogEars) add_rbox(root, head + qrot(hq, V3(sd * 0.05f * k, 0.1f * k, 0.0f)), hq * qaxis(V3(0, 0, 1), sd * -0.25f), V3(0.022f * k, 0.05f * k, 0.03f * k), col, MAT_CLOTH);
+        else add_rbox(root, head + qrot(hq, V3(sd * 0.085f * k, 0.0f, 0.01f * k)), hq * qaxis(V3(0, 0, 1), sd * 0.2f), V3(0.02f * k, 0.065f * k, 0.04f * k), col == 0xF2EEE6 ? 0xC8A070 : col, MAT_CLOTH);
+    }
+    // collar
+    add_seg(root, V3(-0.07f * k, bodyY + bob + 0.06f * k, -0.3f * k), V3(0.07f * k, bodyY + bob + 0.06f * k, -0.3f * k), 0.018f * k, 0xD93A3A, MAT_PLAIN);
+    // legs: diagonal pairs swing together (trot); folded under the body when lying
+    for (int leg = 0; leg < 4; leg++) {
+        float sx = (leg & 1) ? 0.075f : -0.075f;
+        float sz = (leg < 2) ? -0.19f : 0.2f;
+        v3 hip = V3(sx * k, bodyY + bob - 0.04f * k, sz * k);
+        v3 paw;
+        if (lying) paw = hip + V3(0, -0.1f * k, sz < 0 ? -0.2f * k : 0.05f * k);
+        else {
+            float ph = p.dogPhase + ((leg == 0 || leg == 3) ? 0.0f : PI);
+            float sw = sinf(ph) * 0.13f * k * minf(p.dogSpeed, 1.5f);
+            float lift = maxf(0.0f, cosf(ph)) * 0.05f * k * minf(p.dogSpeed, 1.5f);
+            paw = V3(sx * k, lift, sz * k + sw);
+        }
+        v3 knee = (hip + paw) * 0.5f + V3(0, 0, (sz < 0 ? 0.03f : -0.04f) * k);
+        add_seg(root, hip, knee, 0.03f * k, col, MAT_CLOTH);
+        add_seg(root, knee, paw, 0.024f * k, leg < 2 ? col2 : col, MAT_CLOTH);
+    }
+    // tail wags when the owner stops or the player is close
+    float wag = sinf(t * (p.dogStill > 0.5f ? 11.0f : 6.0f)) * (lying ? 0.03f : 0.09f) * k;
+    v3 tb = V3(0, bodyY + bob + 0.07f * k, 0.28f * k);
+    add_seg(root, tb, tb + V3(wag, 0.1f * k, 0.14f * k), 0.022f * k, col, MAT_CLOTH);
+    // leash from the owner's hand to the collar, sagging in the middle
+    const Character& c = p.ch;
+    if (c.state != CS_SIT && c.state != CS_LIE && !p.dead) {
+        Bone w;
+        w.p = V3(0, 0, 0);
+        w.q = qidentity();
+        v3 hand = c.pos + qrot(qyaw(c.yaw), V3(-0.24f, 0.86f * c.look.height, -0.08f));
+        v3 collar = bone_pt(root, V3(0, bodyY + bob + 0.06f * k, -0.3f * k));
+        float span = dist(hand, collar);
+        v3 mid = (hand + collar) * 0.5f - V3(0, maxf(0.0f, 1.6f - span) * 0.18f, 0);
+        add_seg(w, hand, mid, 0.006f, 0x202020, MAT_PLAIN);
+        add_seg(w, mid, collar, 0.006f, 0x202020, MAT_PLAIN);
+    }
+}
+
 // ---------------------------------------------------------------------
 //  Rendering: towels, volleyball nets and balls
 // ---------------------------------------------------------------------
@@ -809,6 +1160,10 @@ static void crowd_update_courts(float dt) {
 }
 
 static void crowd_render(v3 cam, float t) {
+    for (int i = 0; i < MAX_PEDS; i++) {
+        const Ped& p = g_peds[i];
+        if (p.active && p.dog && dist2(p.dogPos, cam) < 110.0f * 110.0f) dog_render(p, t);
+    }
     for (int i = 0; i < g_spots.count; i++) {
         const Spot& s = g_spots[i];
         if (s.kind != SPOT_TOWEL_LIE && s.kind != SPOT_TOWEL_SIT) continue;

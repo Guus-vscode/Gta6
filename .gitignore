@@ -18,3 +18,8 @@ bots/out/
 neonpalms-dev
 __pycache__/
 bots/missions/
+bots/missions2/
+neonpalms-dev*
+bots/missions*/
+bots/street*/
+bots/dogs*/

@@ -194,6 +194,7 @@ static void game_update(float dtReal) {
     gps_update(dtReal);
     crowd_update_courts(dt);
     crowd_separation(dt);
+    crowd_dogs_update(dt);
     armed_cleanup(pp);
     pickups_update(dt, pp);
     wanted_update(dt);
@@ -651,6 +652,8 @@ static void kill_group(int group) {
     }
 }
 
+static int g_testProp = -1;
+static int g_testVeh = -1;
 static void test_mission_auto(int id, float dt) {
     static int lastStep = -1;
     static float stepT = 0;
@@ -722,6 +725,12 @@ static void test_mission_auto(int id, float dt) {
                 p.ch.vel = V3(0, -8, 0);
                 p.ch.state = CS_PARACHUTE;
                 p.ch.stateTime = 0;
+            }
+            // steer the canopy like a player would: face the roof, brake (S) once close
+            if (g_m.step == 3 && p.ch.state == CS_PARACHUTE) {
+                v3 to = flat(roof - p.ch.pos);
+                if (len2(to) > 0.25f) p.ch.yaw = atan2f(-to.x, -to.z);
+                g_in.down[KEY_S] = len(to) < 30.0f ? 1 : 0;
             }
             if (g_m.step == 4 && g_m.counter == 1 && stepT > 3.0f) p.ch.pos = ground_at(SP.observatory.x + 360, SP.observatory.z);
         } break;
@@ -843,6 +852,85 @@ static void test_scenario(float dt) {
                 }
                 if (best >= 0) p.ch.pos = W.nodes[best].p + V3(W.nodes[best].hx + 6, 0.2f, W.nodes[best].hz + 6);
             }
+        }
+        p.ch.vel = V3(0, 0, 0);
+    } else if (!strcmp(t, "streetlife")) {
+        // stand next to a busy cafe terrace (or a bus stop with NP_BUS)
+        static bool placed = false;
+        if (!placed) {
+            placed = true;
+            int want = getenv("NP_BUS") ? PROP_SHELTER : PROP_CAFE;
+            int best = -1;
+            float bd = 1e18f;
+            for (int i = 0; i < W.props.count; i++) {
+                if (W.props[i].type != want) continue;
+                int nb = 0;
+                for (int k = 0; k < W.props.count; k++)
+                    if (W.props[k].type == PROP_CAFE && dist2(W.props[k].p, W.props[i].p) < 36.0f) nb++;
+                float d = dist2(W.props[i].p, DOWNTOWN_CENTER) - nb * 40000.0f;
+                if (d < bd) { bd = d; best = i; }
+            }
+            if (best >= 0) {
+                g_testProp = best;
+                const Prop& pr = W.props[best];
+                p.ch.pos = pr.p + qrot(qyaw(pr.yaw), want == PROP_CAFE ? V3(2.6f, 0.1f, 4.0f) : V3(4.0f, 0.1f, -3.0f));
+                log_msg("streetlife: prop %d type %d at (%.1f %.1f %.1f)", best, pr.type, pr.p.x, pr.p.y, pr.p.z);
+            }
+        }
+        // bus stop test: two people wait at this stop, then a bus comes along
+        static bool waitersPlaced = false;
+        if (getenv("NP_BUS") && !waitersPlaced && g_testT > 2.0f && g_testProp >= 0) {
+            waitersPlaced = true;
+            int n = 0;
+            for (int si = 0; si < g_spots.count && n < 3; si++) {
+                Spot& sp = g_spots[si];
+                if ((sp.kind != SPOT_BUS_SIT && sp.kind != SPOT_BUS_STAND) || sp.ped >= 0) continue;
+                if (dist_xz(sp.p, W.props[g_testProp].p) > 4.0f) continue;
+                int act;
+                int pi = crowd_new_ped(sp.p, sp.yaw, DIST_DOWNTOWN, &act);
+                if (pi < 0) break;
+                spot_occupy(g_peds[pi], pi, si, true);
+                n++;
+            }
+            log_msg("streetlife: %d people waiting at the stop", n);
+        }
+        // bus stop test: send a bus along once people are waiting
+        static bool busSent = false;
+        if (getenv("NP_BUS") && !busSent && g_testT > 4.0f && g_testProp >= 0) {
+            busSent = true;
+            for (int i = 0; i < W.busStops.count; i++) {
+                const BusStop& bs = W.busStops[i];
+                if (bs.shelter != g_testProp) continue;
+                const RoadEdge& e = W.edges[bs.edge];
+                int dir = bs.side > 0 ? 1 : -1;
+                float sStop = dir > 0 ? bs.s : e.length - bs.s;
+                float s0 = maxf(sStop - 40.0f, 12.0f);
+                v3 tg;
+                v3 pt = edge_point(e, s0, dir, &tg);
+                int lane = maxi(e.lanes - 1, 0);
+                v3 sp = pt + V3(-tg.z, 0, tg.x) * lane_offset(e, lane);
+                sp.y = terrain_height(sp.x, sp.z);
+                int vi = vehicle_spawn(VT_BUS, sp + V3(0, 0.15f, 0), atan2f(-tg.x, -tg.z));
+                if (vi >= 0) {
+                    g_veh[vi].ai = AI_TRAFFIC;
+                    g_veh[vi].driver = 1;
+                    g_veh[vi].rb.vel = tg * 6.0f;
+                    ai_place_on_edge(g_veh[vi], bs.edge, dir, s0, lane);
+                    g_testVeh = vi;
+                    log_msg("streetlife: bus %d sent to stop %d (s %.1f -> %.1f)", vi, i, s0, sStop);
+                }
+                break;
+            }
+        }
+        if (g_testVeh >= 0 && g_veh[g_testVeh].active && fmodf(g_testT, 1.0f) < 1.0f / 60.0f) {
+            int boarding = 0, waiting = 0;
+            for (int i = 0; i < MAX_PEDS; i++) {
+                if (!g_peds[i].active) continue;
+                boarding += g_peds[i].act == ACT_BOARD;
+                waiting += g_peds[i].act == ACT_WAIT || (g_peds[i].spot >= 0 && g_spots[g_peds[i].spot].kind == SPOT_BUS_SIT);
+            }
+            const Vehicle& bv = g_veh[g_testVeh];
+            log_msg("  bus edge=%d s=%.1f speed=%.1f wait=%.1f last=%d  waiting=%d boarding=%d", bv.aiEdge, bv.aiS, len(bv.rb.vel), bv.aiWait, bv.busLast, waiting, boarding);
         }
         p.ch.vel = V3(0, 0, 0);
     } else if (!strcmp(t, "area")) {
@@ -1132,6 +1220,36 @@ static void test_camera_override() {
             return;
         }
         G.cam.fov = 60;
+        return;
+    }
+    if (!strcmp(g_opt.test, "area") && getenv("NP_DOG")) {
+        // look at the nearest dog walker
+        int best = -1;
+        float bd = 1e9f;
+        for (int i = 0; i < MAX_PEDS; i++) {
+            const Ped& q = g_peds[i];
+            if (!q.active || !q.dog) continue;
+            float d = dist2(q.dogPos, G.player.ch.pos);
+            if (d < bd) { bd = d; best = i; }
+        }
+        if (best >= 0) {
+            const Ped& q = g_peds[best];
+            v3 side = qrot(qyaw(q.ch.yaw), V3(-3.2f, 1.5f, -1.2f));
+            G.cam.pos = q.dogPos + side;
+            G.cam.target = lerp(q.dogPos, q.ch.pos, 0.35f) + V3(0, 0.5f, 0);
+            G.cam.fov = 55;
+            return;
+        }
+    }
+    if (!strcmp(g_opt.test, "streetlife") && g_testProp >= 0) {
+        const Prop& pr = W.props[g_testProp];
+        quat q = qyaw(pr.yaw);
+        bool bus = pr.type == PROP_SHELTER;
+        v3 off = bus ? V3(3.0f, 1.9f, -6.5f) : V3(4.2f, 2.1f, 3.2f);
+        if (getenv("NP_FAR")) off = off * 2.6f;
+        G.cam.pos = pr.p + qrot(q, off);
+        G.cam.target = pr.p + V3(0, bus ? 1.1f : 0.75f, 0) + qrot(q, bus ? V3(0, 0, 0) : V3(0, 0, -1.2f));
+        G.cam.fov = 55;
         return;
     }
     if (!strcmp(g_opt.test, "crossing")) {

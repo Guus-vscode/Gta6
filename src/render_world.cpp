@@ -581,12 +581,14 @@ static void build_static_sets() {
     build_static_set(SS_TREE0 + TREE_PINE, &g_mesh[MESH_PINE], &g_mesh[MESH_PINE_FAR], 200.0f, 3000.0f, true, true, 900.0f);
     build_static_set(SS_TREE0 + TREE_BUSH, &g_mesh[MESH_BUSH], &g_mesh[MESH_BUSH_FAR], 140.0f, 1200.0f, true, false, 0);
     build_static_set(SS_TREE0 + TREE_MANGROVE, &g_mesh[MESH_MANGROVE], &g_mesh[MESH_MANGROVE_FAR], 200.0f, 3000.0f, true, true, 900.0f);
-    const int propMesh[PROP_TYPE_COUNT] = {MESH_LAMP, MESH_TRAFFIC, MESH_HYDRANT, MESH_BENCH, MESH_BIN, MESH_UMBRELLA, MESH_LOUNGER, MESH_PALM_SMALL, MESH_BUSH, MESH_CONE};
+    const int propMesh[PROP_TYPE_COUNT] = {MESH_LAMP, MESH_TRAFFIC, MESH_HYDRANT, MESH_BENCH, MESH_BIN, MESH_UMBRELLA, MESH_LOUNGER, MESH_PALM_SMALL, MESH_BUSH, MESH_CONE, MESH_CAFE, MESH_SHELTER, MESH_BUSSIGN};
     for (int p = 0; p < PROP_TYPE_COUNT; p++) {
         float md = (p == PROP_LAMP || p == PROP_TRAFFIC) ? 900.0f : 380.0f;
         bool nc = p == PROP_PALM_SMALL || p == PROP_BUSH || p == PROP_UMBRELLA;
-        build_static_set(SS_PROP0 + p, &g_mesh[propMesh[p]], 0, 1e9f, md, nc, p == PROP_LAMP || p == PROP_TRAFFIC || p == PROP_PALM_SMALL || p == PROP_UMBRELLA, 200.0f);
+        build_static_set(SS_PROP0 + p, &g_mesh[propMesh[p]], 0, 1e9f, md, nc, p == PROP_LAMP || p == PROP_TRAFFIC || p == PROP_PALM_SMALL || p == PROP_UMBRELLA || p == PROP_SHELTER || p == PROP_CAFE, 200.0f);
     }
+    build_static_set(SS_AWNING_A, &g_mesh[MESH_AWNING_A], 0, 1e9f, 600.0f, true, true, 250.0f);
+    build_static_set(SS_AWNING_B, &g_mesh[MESH_AWNING_B], 0, 1e9f, 600.0f, true, true, 250.0f);
 }
 
 // hide a static prop instance (knocked over -> rendered dynamically)

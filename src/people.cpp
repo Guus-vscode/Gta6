@@ -15,8 +15,8 @@ enum BottomStyle { BOT_PANTS, BOT_SHORTS, BOT_SKIRT, BOT_SWIM, BOT_COUNT };
 enum HatStyle { HAT_NONE, HAT_CAP, HAT_BEANIE, HAT_SUN, HAT_COWBOY, HAT_HELMET, HAT_COUNT };
 enum HairStyle { HAIR_SHORT, HAIR_LONG, HAIR_BALD, HAIR_BUZZ, HAIR_PONY, HAIR_BUN, HAIR_AFRO, HAIR_BOB, HAIR_COUNT };
 enum ShoeStyle { SHOE_SNEAKER, SHOE_BOOT, SHOE_SANDAL, SHOE_COUNT };
-enum Pose { POSE_NONE, POSE_PHONE, POSE_CHAT, POSE_CROSSED, POSE_HIPS, POSE_WAVE, POSE_SIT_GROUND, POSE_SUNBATHE, POSE_SUNBATHE_HANDS, POSE_CHEER, POSE_VOLLEY };
-enum Held { HELD_NONE, HELD_PHONE, HELD_BAG, HELD_BRIEFCASE, HELD_COFFEE, HELD_SURFBOARD, HELD_SUITCASE, HELD_BALL };
+enum Pose { POSE_NONE, POSE_PHONE, POSE_CHAT, POSE_CROSSED, POSE_HIPS, POSE_WAVE, POSE_SIT_GROUND, POSE_SUNBATHE, POSE_SUNBATHE_HANDS, POSE_CHEER, POSE_VOLLEY, POSE_TABLE };
+enum Held { HELD_NONE, HELD_PHONE, HELD_BAG, HELD_BRIEFCASE, HELD_COFFEE, HELD_SURFBOARD, HELD_SUITCASE, HELD_BALL, HELD_UMBRELLA };
 
 struct Look {
     u32 skin, hair, shirt, pants, shoes;
@@ -62,6 +62,7 @@ struct Character {
     u8 heldCol;      // palette index for held items
     u8 pad1;
     float poseT;     // animation clock for gestures
+    float headYaw;   // head turned left/right relative to the body (looks at the player)
 };
 
 static const u32 SKINS[] = {0xF1C27D, 0xE0AC69, 0xC68642, 0x8D5524, 0xFFDBAC, 0x6B4226, 0xD7A06A};
@@ -199,6 +200,7 @@ static void character_render(const Character& c, float timeNow) {
         bob = fabsf(cosf(ph)) * amp * 0.06f - amp * 0.02f;
         torsoPitch = spd > 1.2f ? 0.16f : 0.03f * spd;
         torsoTwist = sinf(ph) * amp * 0.12f;
+        torsoRoll = cosf(ph) * amp * (fem ? 0.07f : 0.035f);   // weight shifts from foot to foot
         if (spd < 0.05f) {
             float br = sinf(timeNow * 1.7f + c.yaw) * 0.02f;
             armA = br;
@@ -215,7 +217,7 @@ static void character_render(const Character& c, float timeNow) {
         armA = ph;
         armB = ph + PI;
         elbowA = elbowB = 0.3f;
-        headPitch = -0.9f;
+        headPitch = 0.75f;     // lift the head to look where you swim
     } else if (c.state == CS_PARACHUTE) {
         armA = -2.6f; armB = -2.6f; armSpread = 0.35f;
         hipA = 0.2f; hipB = 0.1f; kneeA = 0.3f; kneeB = 0.2f;
@@ -235,8 +237,15 @@ static void character_render(const Character& c, float timeNow) {
             armA = armB = 0.75f; elbowA = elbowB = 0.05f; armSpread = 0.35f;
         } else {
             hipA = hipB = 1.5f; kneeA = kneeB = 1.5f;
-            bob = -0.45f;
+            bob = -0.45f + sinf(timeNow * 1.6f + c.yaw * 7.0f) * 0.003f;
             armA = armB = -0.5f; elbowA = elbowB = 0.6f;
+            if (c.pose == POSE_PHONE) { headPitch = -0.45f; torsoPitch = 0.12f; }
+            if (c.pose == POSE_TABLE) {
+                torsoPitch = 0.08f + sinf(c.poseT * 0.4f + c.yaw * 3.0f) * 0.05f;
+                headPitch = -0.12f;
+                // feet a little apart and not perfectly symmetric
+                kneeA = 1.42f; kneeB = 1.62f;
+            }
         }
     }
     if (c.riding) {
@@ -366,7 +375,7 @@ static void character_render(const Character& c, float timeNow) {
     // neck & head
     v3 neckB = T(V3(0, 0.44f, 0)), neckT = T(V3(0, 0.53f, -0.005f));
     add_seg(root, neckB, neckT, 0.052f * bw, skin, MAT_SKIN);
-    quat headQ = torsoQ * qaxis(V3(1, 0, 0), headPitch - c.aimPitch * c.aim * 0.5f);
+    quat headQ = torsoQ * qaxis(V3(0, 1, 0), c.headYaw) * qaxis(V3(1, 0, 0), headPitch + c.aimPitch * c.aim * 0.5f);
     v3 headC = neckT + qrot(headQ, V3(0, 0.1f * s, -0.01f));
     float hr = 0.112f * s;
     dyn_add(MESH_HEAD, inst_make(bone_pt(root, headC), root.q * headQ, V3(hr * 0.92f, hr * 1.12f, hr * 1.0f), V4(hex3(skin), 1), V4((float)MAT_SKIN, 0, 0, 0)));
@@ -585,6 +594,27 @@ static void character_render(const Character& c, float timeNow) {
             default: break;
         }
     }
+    // seated: hands on the cafe table with a sip now and then, or texting
+    if (c.state == CS_SIT && c.pose != POSE_SIT_GROUND && !showGun) {
+        float pt = c.poseT;
+        if (c.pose == POSE_TABLE) {
+            float talk = sinf(pt * 0.9f + c.yaw * 5.0f);
+            haR = V3(0.12f, 0.78f, -0.36f);
+            if (talk > 0.55f) haR = V3(0.2f, 0.87f + 0.04f * sinf(pt * 5.0f), -0.31f);
+            elR = ik_two_bone(shR, haR, upL, loL, V3(0.9f, -0.4f, 0.2f));
+            float cyc = fmodf(pt + fabsf(c.yaw) * 3.0f, 8.0f);
+            float k = cyc > 6.2f ? sinf((cyc - 6.2f) / 1.8f * PI) : 0.0f;
+            v3 rest = V3(-0.12f, 0.79f, -0.37f);
+            v3 mouth = T(V3(-0.03f, 0.5f, -0.2f));
+            haL = lerp(rest, mouth, k);
+            elL = ik_two_bone(shL, haL, upL, loL, V3(-0.9f, -0.4f, 0.1f));
+        } else if (c.pose == POSE_PHONE && c.held == HELD_PHONE) {
+            haL = T(V3(-0.03f, 0.2f, -0.27f));
+            haR = T(V3(0.05f, 0.19f, -0.26f));
+            elL = ik_two_bone(shL, haL, upL, loL, V3(-0.8f, -0.6f, 0.0f));
+            elR = ik_two_bone(shR, haR, upL, loL, V3(0.8f, -0.6f, 0.0f));
+        }
+    }
     // things people carry
     if (c.held != HELD_NONE && (upright || c.state == CS_SIT) && !showGun) {
         static const u32 bagCols[6] = {0xE8D5B0, 0xD93A3A, 0x2E86DE, 0xF5B041, 0x1C1C1C, 0xF06292};
@@ -617,6 +647,14 @@ static void character_render(const Character& c, float timeNow) {
             case HELD_BALL:
                 add_sphere(root, haL + V3(0, -0.02f, -0.1f), V3(0.11f, 0.11f, 0.11f), 0xF5F2E8, MAT_PLAIN);
                 break;
+            case HELD_UMBRELLA: {
+                // open umbrella held up in the right hand, tilted into the wind a little
+                haR = T(V3(0.11f, 0.36f, -0.17f));
+                elR = ik_two_bone(shR, haR, upL, loL, V3(0.8f, -0.6f, 0.1f));
+                static const u32 umbCols[6] = {0x1C1C1C, 0x1F3F7A, 0xB83227, 0x2E7D4F, 0xE8B923, 0x6C3483};
+                v3 base = haR + V3(-0.02f, -0.45f, 0.02f);
+                dyn_add(MESH_UMBRELLA, inst_make(bone_pt(root, base), root.q * qaxis(V3(1, 0, 0), -0.12f), V3(0.48f, 0.5f, 0.48f), V4(hex3(umbCols[c.heldCol % 6]), 1), V4(0, 0, 0, 0)));
+            } break;
             default: break;
         }
     }
@@ -741,7 +779,7 @@ static bool character_ragdoll_step(Character& c, float dt) {
 // ---------------------------------------------------------------------
 //  Pedestrians
 // ---------------------------------------------------------------------
-enum Activity { ACT_WANDER, ACT_SIDEWALK, ACT_SIT, ACT_LIE, ACT_CHAT, ACT_SWIM, ACT_VOLLEY, ACT_DANCE, ACT_JOG, ACT_WORK };
+enum Activity { ACT_WANDER, ACT_SIDEWALK, ACT_SIT, ACT_LIE, ACT_CHAT, ACT_SWIM, ACT_VOLLEY, ACT_DANCE, ACT_JOG, ACT_WORK, ACT_WAIT, ACT_BOARD, ACT_GOTO };
 enum PedMode { PED_WANDER, PED_FLEE, PED_IDLE, PED_COP, PED_DRIVER, PED_COMBAT, PED_FOLLOW, PED_STORY, PED_GUARD };
 enum Faction { FAC_CIVIL, FAC_COP, FAC_GANG, FAC_KANE, FAC_BUDDY };
 
@@ -787,6 +825,15 @@ struct Ped {
     v3 home;
     int courtSlot;
     bool keepSwim;
+    int boardVeh;    // bus this ped is walking to (ACT_BOARD)
+    float sitCool;   // seconds before this walker may stop at a cafe / bench / bus stop again
+    // a dog on a leash (crowd.cpp)
+    bool dog;
+    u8 dogEars;      // 0 floppy, 1 pointy
+    u32 dogCol, dogCol2;
+    float dogSize;
+    v3 dogPos;
+    float dogYaw, dogPhase, dogStill, dogSpeed;
 };
 
 #define MAX_PEDS 140

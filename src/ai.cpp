@@ -65,6 +65,20 @@ static void ai_choose_next(Vehicle& v, v3 goal, bool towardGoal) {
         return;
     }
     int pick = cands[rng_int(&g_aiRng, nc)];
+    if (v.type == VT_BUS) {
+        // bus lines run straight along the streets; turn only where the street ends
+        v3 tIn;
+        edge_point(e, e.length - 0.5f, v.aiDir, &tIn);
+        float bestDot = -2.0f;
+        for (int k = 0; k < nc; k++) {
+            const RoadEdge& c = W.edges[cands[k]];
+            int cdir = c.a == node ? 1 : -1;
+            v3 tOut;
+            edge_point(c, minf(2.0f, c.length), cdir, &tOut);
+            float dd = dot(tIn, tOut) + (c.grid ? 0.3f : 0.0f) + (c.lanes >= 2 ? 0.2f : 0.0f);
+            if (dd > bestDot) { bestDot = dd; pick = cands[k]; }
+        }
+    }
     if (towardGoal) {
         float best = 1e18f;
         for (int k = 0; k < nc; k++) {
@@ -149,6 +163,8 @@ static v3 ai_path_point(const Vehicle& v, const TurnGeo& g, float ahead) {
     return p + lane_right(tg) * lane_offset(ne, g.lane2);
 }
 
+static void crowd_bus_stop(int stop, int vi);   // crowd.cpp: people get on and off
+
 static void ai_drive_traffic(Vehicle& v, int vi, float dt, bool police, v3 goal) {
     if (v.aiEdge < 0) return;
     const VehicleDef& d = vdef(&v);
@@ -194,11 +210,17 @@ static void ai_drive_traffic(Vehicle& v, int vi, float dt, bool police, v3 goal)
         const RoadEdge& ne = W.edges[v.aiNext];
         edge_point(ne, minf(node_trim(W.nodes[endNode]) + 2.0f, ne.length), v.aiNextDir, &t2);
         float turn = 1.0f - dot(t1, t2);
+        float dCorner = maxf(remain - trimEnd, 0.0f);
         if (turn > 0.15f) {
             float vTurn = (police ? 10.0f : 6.0f) + (turn < 0.6f ? 5.0f : 0.0f);
-            float dCorner = maxf(remain - trimEnd, 0.0f);
             vmax = minf(vmax, sqrtf(vTurn * vTurn + 2.0f * 3.5f * dCorner));
         }
+        // indicate before turning, keep it on until the car points down the new street
+        v3 tNow;
+        edge_point(*e, minf(v.aiS + 4.0f, e->length), v.aiDir, &tNow);
+        bool aligned = dot(flat(fwd), tNow) > 0.92f;
+        if (turn > 0.3f && dCorner < 45.0f && !police) v.blink = dot(t2, lane_right(t1)) > 0 ? 1 : -1;
+        else if (aligned && v.blink != 2) v.blink = 0;
     }
     // curvature along long rural roads
     if (!e->grid) {
@@ -222,6 +244,26 @@ static void ai_drive_traffic(Vehicle& v, int vi, float dt, bool police, v3 goal)
         float stopDist = remain - trimEnd - 1.0f;
         if (st != 2 && stopDist > -1.0f && stopDist < 40.0f) {
             if (st == 0 || stopDist > 8.0f) vmax = minf(vmax, maxf(0.0f, stopDist * 0.45f - 0.3f));
+        }
+    }
+    // city bus: pull in at the stops on our side of the street, let people on and off
+    if (v.type == VT_BUS && v.ai == AI_TRAFFIC && e->grid) {
+        for (int i = 0; i < W.busStops.count; i++) {
+            const BusStop& bs = W.busStops[i];
+            if (bs.edge != v.aiEdge || (bs.side > 0) != (v.aiDir > 0) || v.busLast == i) continue;
+            float sStop = v.aiDir > 0 ? bs.s : e->length - bs.s;
+            float dStop = sStop - v.aiS;
+            if (dStop < -3.0f || dStop > 55.0f) continue;
+            vmax = minf(vmax, sqrtf(2.0f * 1.3f * maxf(dStop, 0.0f)));
+            if (dStop < 40.0f) v.blink = v.aiWait > 7.0f ? -1 : 1;   // pull in, then signal out
+            if (dStop < 1.8f && fabsf(speed) < 0.8f) {
+                float before = v.aiWait;
+                v.aiWait += dt;
+                vmax = 0;
+                if (before < 1.2f && v.aiWait >= 1.2f) crowd_bus_stop(i, vi);
+                if (v.aiWait > 9.0f) { v.busLast = i; v.aiWait = 0; }
+            }
+            break;
         }
     }
     float obst = ai_obstacle_speed(v, fwd, speed, vi);
@@ -370,6 +412,38 @@ static int traffic_spawn_one(v3 center, v3 camPos, v3 camFwd, int type = -1, int
         v.driver = 1;
         v.rb.vel = tg * (e.speed * 0.7f);
         ai_place_on_edge(v, ei, dir, s, lane);
+        v.spawnTime = g_gameClock;
+        return vi;
+    }
+    return -1;
+}
+
+// a city bus somewhere on a street with stops, out of sight
+static int bus_spawn_one(v3 center, v3 camPos, v3 camFwd) {
+    if (W.busStops.count == 0) return -1;
+    for (int tries = 0; tries < 30; tries++) {
+        const BusStop& bs = W.busStops[rng_int(&g_aiRng, W.busStops.count)];
+        const RoadEdge& e = W.edges[bs.edge];
+        int dir = bs.side > 0 ? 1 : -1;
+        float s = rng_range(&g_aiRng, 0, e.length);
+        v3 tg;
+        v3 p = edge_point(e, s, dir, &tg);
+        float dd = dist_xz(p, center);
+        if (dd < 150.0f || dd > 330.0f) continue;
+        if (point_visible_to_camera(p, camPos, camFwd) && dd < 260.0f) continue;
+        float trimA = node_trim(W.nodes[edge_start_node(e, dir)]), trimB = node_trim(W.nodes[edge_end_node(e, dir)]);
+        if (s < trimA + 7 || s > e.length - trimB - 7) continue;
+        int lane = maxi(e.lanes - 1, 0);
+        v3 sp = p + V3(-tg.z, 0, tg.x) * lane_offset(e, lane);
+        if (!spot_free(sp, 18.0f)) continue;
+        sp.y = terrain_height(sp.x, sp.z);
+        int vi = vehicle_spawn(VT_BUS, sp + V3(0, 0.15f, 0), atan2f(-tg.x, -tg.z));
+        if (vi < 0) return -1;
+        Vehicle& v = g_veh[vi];
+        v.ai = AI_TRAFFIC;
+        v.driver = 1;
+        v.rb.vel = tg * (e.speed * 0.5f);
+        ai_place_on_edge(v, bs.edge, dir, s, lane);
         v.spawnTime = g_gameClock;
         return vi;
     }

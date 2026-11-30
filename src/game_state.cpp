@@ -428,8 +428,8 @@ static void props_update_and_render(float dt, v3 cam) {
         }
         float ang = (PI * 0.5f) * (p.fallT * p.fallT);
         quat q = qaxis(p.fallAxis, ang) * qyaw(p.yaw);
-        static const int meshes[PROP_TYPE_COUNT] = {MESH_LAMP, MESH_TRAFFIC, MESH_HYDRANT, MESH_BENCH, MESH_BIN, MESH_UMBRELLA, MESH_LOUNGER, MESH_PALM_SMALL, MESH_BUSH, MESH_CONE};
-        v3 c = (p.type == PROP_LAMP || p.type == PROP_TRAFFIC || p.type == PROP_PALM_SMALL || p.type == PROP_BUSH || p.type == PROP_CONE) ? V3(1, 1, 1) : hex3(p.color);
+        static const int meshes[PROP_TYPE_COUNT] = {MESH_LAMP, MESH_TRAFFIC, MESH_HYDRANT, MESH_BENCH, MESH_BIN, MESH_UMBRELLA, MESH_LOUNGER, MESH_PALM_SMALL, MESH_BUSH, MESH_CONE, MESH_CAFE, MESH_SHELTER, MESH_BUSSIGN};
+        v3 c = prop_untinted(p.type) ? V3(1, 1, 1) : hex3(p.color);
         float extra = 0;
         if (p.type == PROP_TRAFFIC) extra = 0;
         dyn_add(meshes[p.type], inst_make(p.p, q, V3(1, 1, 1), V4(c, 1), V4(0, p.type == PROP_TRAFFIC ? p.tint : 0, 0, extra)));

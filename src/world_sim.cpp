@@ -200,7 +200,7 @@ static void population_update(float dt, v3 center) {
         Vehicle& v = g_veh[i];
         if (!v.active || i == G.player.vehicle) continue;
         float d = dist_xz(v.rb.pos, pp);
-        if (v.ai == AI_TRAFFIC || v.ai == AI_PANIC || v.ai == AI_POLICE || (v.ai == AI_NONE && v.driver < 0 && !v.persistent)) {
+        if (!v.persistent && !v.mission && (v.ai == AI_TRAFFIC || v.ai == AI_PANIC || v.ai == AI_POLICE || (v.ai == AI_NONE && v.driver < 0))) {
             bool vis = point_visible_to_camera(v.rb.pos, G.cam.pos, g_camFwdFlat);
             if (d > 480.0f || (d > 380.0f && !vis) || (v.wrecked && d > 150.0f && !vis) || v.rb.pos.y < -20.0f) {
                 if (v.ai == AI_POLICE_HELI) continue;
@@ -209,7 +209,7 @@ static void population_update(float dt, v3 center) {
             }
             if (v.ai == AI_TRAFFIC || v.ai == AI_PANIC) traffic++;
         }
-        if (v.persistent && v.driver < 0 && d > 900.0f) vehicle_remove(i);
+        if (v.persistent && !v.mission && v.driver < 0 && d > 900.0f) vehicle_remove(i);
     }
     // ---- spawn traffic ----
     if (g_popTimer <= 0) {
@@ -218,6 +218,14 @@ static void population_update(float dt, v3 center) {
         int want = trafficBy[clampi(G.settings.traffic, 0, 2)];
         if (G.hours < 5.5f || G.hours > 23.0f) want = want * 2 / 3;
         if (traffic < want) traffic_spawn_one(pp, G.cam.pos, g_camFwdFlat);
+        // city buses (from early morning until midnight)
+        if (G.hours > 5.5f && G.hours < 24.0f && rng_chance(&g_aiRng, 0.2f)) {
+            int buses = 0;
+            for (int i = 0; i < MAX_VEHICLES; i++) if (g_veh[i].active && g_veh[i].type == VT_BUS && g_veh[i].ai == AI_TRAFFIC) buses++;
+            int dz = district_at(pp.x, pp.z);
+            int wantBus = (dz == DIST_DOWNTOWN || dz == DIST_MIDTOWN || dz == DIST_BEACH) ? 3 : 1;
+            if (buses < wantBus) bus_spawn_one(pp, G.cam.pos, g_camFwdFlat);
+        }
         // police units for the wanted level
         int cops = count_police();
         int wantCops = g_wanted.stars == 0 ? 2 : mini(2 + g_wanted.stars * 2, 10);

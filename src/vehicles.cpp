@@ -8,7 +8,7 @@
 enum VehicleType {
     VT_COMPACT, VT_SEDAN, VT_SPORTS, VT_TAXI, VT_POLICE, VT_SUV, VT_PICKUP, VT_VAN,
     VT_MUSCLE, VT_CONVERT, VT_SUPER, VT_BIKE,
-    VT_BOAT, VT_HELI, VT_PLANE, VT_JET, VT_COUNT
+    VT_BOAT, VT_HELI, VT_PLANE, VT_JET, VT_BUS, VT_COUNT
 };
 enum VehicleClass { VC_CAR, VC_BOAT, VC_HELI, VC_PLANE };
 
@@ -97,6 +97,9 @@ struct Vehicle {
     bool copsOut;        // police officers already got out
     float playerHitT;    // game time when the player last damaged it
     float lean;          // motorbike visual lean (radians, + = right)
+    int busLast;         // city bus: last stop served (-1 none)
+    bool mission;        // belongs to the running mission: never cleaned up
+    int blink;           // turn indicator: -1 left, 0 off, 1 right, 2 hazards
 };
 
 #define MAX_VEHICLES 120
@@ -153,7 +156,28 @@ static void def_car(VehicleDef& d, const char* name, float mass, float L, float 
     d.value = 500;
 }
 
+static void def_bus(VehicleDef& d) {
+    def_car(d, "Coastliner", 11000, 11.6f, 2.5f, 3.1f, 6.3f, 2.1f, 0.52f, 30000, 23, 1.05f, 1.05f);
+    d.steerMax = 0.62f;
+    d.wheelW = 0.34f;
+    d.brakeForce = 11000 * 7.0f;
+    d.value = 4000;
+    d.camDist = 17.0f;
+    d.camHeight = 4.6f;
+    d.seatY = 2.1f;
+    int n = 0;
+    for (int i = 0; i < 5; i++) {
+        float z = lerpf(-5.8f + 0.8f, 5.8f - 0.8f, i / 4.0f);
+        d.sph[n++] = V4(-0.5f, -0.25f, z, 0.75f);
+        d.sph[n++] = V4(0.5f, -0.25f, z, 0.75f);
+    }
+    d.sph[n++] = V4(0, 1.0f, -3.0f, 1.0f);
+    d.sph[n++] = V4(0, 1.0f, 3.0f, 1.0f);
+    d.nSph = n;
+}
+
 static void vehicle_defs_init() {
+    def_bus(VDEF[VT_BUS]);
     def_car(VDEF[VT_COMPACT], "Pico", 1050, 3.8f, 1.7f, 1.45f, 2.4f, 1.62f, 0.31f, 6800, 46, 1.15f, 0.55f);
     def_car(VDEF[VT_SEDAN], "Meridian", 1350, 4.7f, 1.85f, 1.45f, 2.8f, 1.78f, 0.34f, 8400, 52, 1.15f, 0.58f);
     def_car(VDEF[VT_SPORTS], "Vipera GT", 1250, 4.5f, 1.95f, 1.2f, 2.65f, 1.9f, 0.35f, 14500, 76, 1.3f, 0.5f);
@@ -386,6 +410,17 @@ static void build_car_body(MeshBuilder* b, const CarShape& s, int type) {
     mb_box(b, V3(hw - 0.28f, s.h1 - s.noseDrop - 0.12f, nz - 0.01f), V3(0.2f, 0.07f, 0.03f), vcol(0xFFF6E0, MAT_HEADLIGHT));
     mb_box(b, V3(-hw + 0.25f, s.h1 - 0.14f, tz + 0.01f), V3(0.18f, 0.06f, 0.03f), vcol(0xFF2010, MAT_BRAKE));
     mb_box(b, V3(hw - 0.25f, s.h1 - 0.14f, tz + 0.01f), V3(0.18f, 0.06f, 0.03f), vcol(0xFF2010, MAT_BRAKE));
+    // turn indicators: front corners, small side repeaters, rear next to the brake lights
+    {
+        u32 bl = vcol(0xFF9A1A, MAT_BLINK_L), br = vcol(0xFF9A1A, MAT_BLINK_R);
+        float fy = s.h1 - s.noseDrop - 0.12f;
+        mb_box(b, V3(-hw + 0.05f, fy, nz + 0.02f), V3(0.05f, 0.05f, 0.04f), bl);
+        mb_box(b, V3(hw - 0.05f, fy, nz + 0.02f), V3(0.05f, 0.05f, 0.04f), br);
+        mb_box(b, V3(-hw - 0.012f, s.h1 - 0.05f, nz + 0.75f), V3(0.012f, 0.025f, 0.05f), bl);
+        mb_box(b, V3(hw + 0.012f, s.h1 - 0.05f, nz + 0.75f), V3(0.012f, 0.025f, 0.05f), br);
+        mb_box(b, V3(-hw + 0.06f, s.h1 - 0.14f, tz + 0.015f), V3(0.05f, 0.05f, 0.03f), bl);
+        mb_box(b, V3(hw - 0.06f, s.h1 - 0.14f, tz + 0.015f), V3(0.05f, 0.05f, 0.03f), br);
+    }
     // grille + plate
     mb_box(b, V3(0, s.h1 - s.noseDrop - 0.15f, nz - 0.005f), V3(hw * 0.35f, 0.06f, 0.02f), chrome);
     mb_box(b, V3(0, s.h0 + 0.3f, tz + 0.07f), V3(0.25f, 0.07f, 0.01f), vcol(0xF2F2F2, MAT_PLAIN));
@@ -631,6 +666,56 @@ static void build_vehicle_meshes() {
     }
     g_mesh[MESH_VEH0 + VT_JET] = mb_build(&b); mb_reset(&b);
 
+    // ---- city bus (y = 0 at the ground, front at -z, doors on the right/+x) ----
+    {
+        u32 paint = vcol(0xFFFFFF, MAT_PAINT), white = vcol(0xF2F2F2, MAT_PAINT);
+        u32 glass = vcol(0x5E7F92, MAT_GLASS), dark = vcol(0x1C1C1E, MAT_PLAIN), grey = vcol(0x9AA0A6, MAT_METAL);
+        float hw = 1.25f, hl = 5.8f;
+        mb_box(&b, V3(0, 0.84f, 0), V3(hw, 0.44f, hl), paint);                 // lower body
+        mb_box(&b, V3(0, 1.93f, 0), V3(hw - 0.03f, 0.66f, hl - 0.03f), glass); // window band
+        mb_box(&b, V3(0, 2.8f, 0), V3(hw, 0.22f, hl), white);                  // roof
+        mb_box(&b, V3(0, 3.08f, 1.6f), V3(0.8f, 0.12f, 1.3f), grey);           // roof air conditioning
+        // window pillars
+        for (float z = -hl + 1.9f; z < hl - 0.3f; z += 1.45f)
+            for (int sd = -1; sd <= 1; sd += 2) {
+                if (sd > 0 && (fabsf(z - (-hl + 1.0f)) < 0.7f || fabsf(z - 0.6f) < 0.7f)) continue;
+                mb_box(&b, V3(sd * (hw - 0.01f), 1.93f, z), V3(0.025f, 0.66f, 0.07f), white);
+            }
+        // white band and a dark skirt
+        mb_box(&b, V3(-hw - 0.006f, 1.17f, 0), V3(0.01f, 0.07f, hl - 0.2f), white);
+        mb_box(&b, V3(hw + 0.006f, 1.17f, 0), V3(0.01f, 0.07f, hl - 0.2f), white);
+        mb_box(&b, V3(0, 0.42f, 0), V3(hw + 0.01f, 0.06f, hl - 0.4f), dark);
+        // doors (front and middle, right side)
+        for (int k = 0; k < 2; k++) {
+            float z = k == 0 ? -hl + 1.0f : 0.6f;
+            mb_box(&b, V3(hw + 0.012f, 1.5f, z), V3(0.015f, 1.06f, 0.62f), vcol(0x2E4452, MAT_GLASS));
+            mb_box(&b, V3(hw + 0.02f, 1.5f, z), V3(0.012f, 1.06f, 0.025f), dark);
+            mb_box(&b, V3(hw + 0.02f, 2.58f, z), V3(0.012f, 0.03f, 0.64f), dark);
+        }
+        // front: windscreen frame, destination sign, lights, bumper
+        mb_box(&b, V3(0, 2.5f, -hl - 0.012f), V3(1.0f, 0.13f, 0.015f), vcol(0x111111, MAT_PLAIN));
+        mb_box(&b, V3(0, 2.5f, -hl - 0.02f), V3(0.85f, 0.08f, 0.01f), vcol(0xFFB000, MAT_LIGHT));
+        mb_box(&b, V3(-hw + 0.3f, 0.75f, -hl - 0.01f), V3(0.2f, 0.08f, 0.03f), vcol(0xFFF6E0, MAT_HEADLIGHT));
+        mb_box(&b, V3(hw - 0.3f, 0.75f, -hl - 0.01f), V3(0.2f, 0.08f, 0.03f), vcol(0xFFF6E0, MAT_HEADLIGHT));
+        mb_box(&b, V3(0, 0.45f, -hl - 0.05f), V3(hw, 0.13f, 0.07f), dark);
+        mb_box(&b, V3(-hw - 0.15f, 2.2f, -hl + 0.15f), V3(0.04f, 0.2f, 0.08f), dark);
+        mb_box(&b, V3(hw + 0.15f, 2.2f, -hl + 0.15f), V3(0.04f, 0.2f, 0.08f), dark);
+        // back: engine grille, brake lights, bumper, number sign
+        mb_box(&b, V3(0, 0.9f, hl + 0.01f), V3(0.9f, 0.3f, 0.02f), dark);
+        mb_box(&b, V3(-hw + 0.2f, 1.25f, hl + 0.01f), V3(0.12f, 0.18f, 0.03f), vcol(0xFF2010, MAT_BRAKE));
+        mb_box(&b, V3(hw - 0.2f, 1.25f, hl + 0.01f), V3(0.12f, 0.18f, 0.03f), vcol(0xFF2010, MAT_BRAKE));
+        mb_box(&b, V3(0, 0.45f, hl + 0.05f), V3(hw, 0.13f, 0.07f), dark);
+        mb_box(&b, V3(0.6f, 2.5f, hl + 0.012f), V3(0.3f, 0.1f, 0.01f), vcol(0xFFB000, MAT_LIGHT));
+        u32 bl = vcol(0xFF9A1A, MAT_BLINK_L), br = vcol(0xFF9A1A, MAT_BLINK_R);
+        mb_box(&b, V3(-hw + 0.1f, 0.95f, -hl - 0.012f), V3(0.08f, 0.06f, 0.02f), bl);
+        mb_box(&b, V3(hw - 0.1f, 0.95f, -hl - 0.012f), V3(0.08f, 0.06f, 0.02f), br);
+        mb_box(&b, V3(-hw + 0.2f, 1.6f, hl + 0.012f), V3(0.1f, 0.08f, 0.02f), bl);
+        mb_box(&b, V3(hw - 0.2f, 1.6f, hl + 0.012f), V3(0.1f, 0.08f, 0.02f), br);
+        mb_box(&b, V3(-hw - 0.012f, 1.0f, -hl + 2.4f), V3(0.012f, 0.04f, 0.08f), bl);
+        mb_box(&b, V3(hw + 0.012f, 1.0f, -hl + 2.4f), V3(0.012f, 0.04f, 0.08f), br);
+    }
+    g_mesh[MESH_VEH0 + VT_BUS] = mb_build(&b); mb_reset(&b);
+
     // ---- wheel: axle along x, radius 1, width 1 ----
     {
         u32 tire = vcol(0x161616, MAT_RUBBER), rim = vcol(0xB8BCC0, MAT_METAL);
@@ -698,6 +783,8 @@ static int vehicle_spawn(int type, v3 pos, float yaw, u32 color = 0) {
     v.throttleLevel = 0;
     v.gear = 1;
     v.aiEdge = -1;
+    v.busLast = -1;
+    if (type == VT_BUS && !color) v.color = 0x17A2B8;
     return slot;
 }
 
@@ -1328,6 +1415,9 @@ static void vehicle_render(const Vehicle& v, float alpha, bool night) {
     if (v.driver >= 0 && (v.inBrake > 0.1f && dot(v.rb.vel, qforward(rot)) > 0.5f)) flags |= 2;
     if (v.siren) flags |= 4;
     if (v.type == VT_JET && v.throttleLevel > 0.5f) flags |= 2;
+    if (v.blink == -1) flags |= 8;
+    else if (v.blink == 1) flags |= 16;
+    else if (v.blink == 2) flags |= 32;
     if (d.cls == VC_PLANE || d.cls == VC_HELI) flags |= 4;  // nav lights blink
     if (v.wrecked) flags = 0;
     dyn_add(MESH_VEH0 + v.type, inst_make(bodyPos, rot, V3(1, 1, 1), V4(col, 1), V4(0, 0, 0, (float)flags)));

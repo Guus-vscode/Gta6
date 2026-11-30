@@ -563,6 +563,14 @@ void main() {
         float ph = fract(uTime * 2.2);
         float on = ((f & 4) != 0) ? ((mat == 21) == (ph < 0.5) ? 4.0 : 0.15) : 0.1;
         emissive += base * on;
+    } else if (mat == 25 || mat == 26) {
+        // turn indicators
+        int f = int(flags + 0.5);
+        bool want = (mat == 25) ? ((f & 8) != 0) : ((f & 16) != 0);
+        if ((f & 32) != 0) want = true;
+        float on = (want && fract(uTime * 1.4 + vParams.z) < 0.5) ? 3.2 : 0.0;
+        emissive += base * on;
+        base *= 0.55;
     } else if (mat == 24) {
         // traffic light bulb: vertex color encodes the bulb, params.y = axis, params.z = phase
         float t = mod(uTime + vParams.z, 26.0);

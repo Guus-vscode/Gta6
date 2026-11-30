@@ -304,7 +304,7 @@ static void race_start(int i) {
     if (p.vehicle >= 0) player_exit_vehicle(true);
     // clear the start area
     for (int k = 0; k < MAX_VEHICLES; k++)
-        if (g_veh[k].active && dist_xz(g_veh[k].rb.pos, r.start) < 12.0f) vehicle_remove(k);
+        if (g_veh[k].active && !g_veh[k].mission && dist_xz(g_veh[k].rb.pos, r.start) < 12.0f) vehicle_remove(k);
     v3 sp = r.start;
     int vi = vehicle_spawn(r.vehicle, sp + V3(0, 0.3f, 0), r.startYaw, r.vehicle == VT_SPORTS ? 0xFF2E88 : 0);
     if (vi < 0) return;
